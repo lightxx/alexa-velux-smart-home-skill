@@ -4,28 +4,27 @@ This TypeScript skill links a VELUX ACTIVE account to Alexa and supports **read-
 discovery**. The setup page can show windows, shutters, blinds, and sensors. Alexa receives
 only gateways as hubs. Individual device status and voice control are still pending.
 
-The [private development skill](src/development.ts) is deployed. It uses a single-use invitation
-to reconnect an already authorized account. A live test verified device retrieval for that
-account. For the remaining work, start with the
-[first-time account-linking checklist](docs/account-linking-next-steps.md).
+The deployed [private development skill](src/development.ts) shows **Einmaliger Testcode**
+on its German setup page. This single-use invitation can reconnect an already authorized
+account. A live test verified device retrieval for that account. Unlinking the private
+skill won't switch it to the first-time prototype.
 
 ## How the first-time prototype works
 
-The [standard Lambda](src/lambda.ts) is an undeployed prototype from PR #4.
-The following steps describe its behavior in tests. First-time authorization
-with a real account remains open.
+The [standard Lambda](src/lambda.ts) is an **undeployed prototype** from PR #4. Its tests use
+synthetic credentials and a simulated provider. The
+[first-time account-linking checklist](docs/account-linking-next-steps.md) calls for replacing
+the prototype's password form so users can approve access without sharing their password with the skill.
 
-1. **Enter your VELUX credentials.** Alexa opens the German setup page at `GET /oauth/authorize`.
-   Check the box to allow the skill to read your device list, enter your VELUX email and password,
-   then select **Anmelden**. You can also cancel before signing in.
-2. **Sign in with the provider.** The service signs in to VELUX server-side with your credentials,
-   keeps the resulting provider tokens on the server, and discards your password. The fifth
-   rejection ends the session. Overlapping submissions and service outages cost no extra
-   attempts. During an outage, **Zurück zu Alexa** lets you leave without entering anything again.
-3. **Review your devices.** The [review page](src/consent.ts) automatically loads the device list.
-   If the lookup fails or finds no gateway, you can retry or cancel. A successful preview with
-   a gateway lets you select **Konto verknüpfen** to confirm the link.
-4. **Return to Alexa.** Alexa redeems a single-use code at `POST /oauth/token` to complete the
+1. **Consent.** The browser test opens the German setup page at `GET /oauth/authorize`, checks
+   the box to allow a device lookup, and submits a test email and password with **Anmelden**.
+2. **Sign-in.** The prototype exchanges the credentials for provider tokens and discards the
+   password. The fifth rejection ends the session. Overlapping submissions and service outages
+   cost no extra attempts. During an outage, **Zurück zu Alexa** returns to Alexa.
+3. **Device review.** The [review page](src/consent.ts) automatically loads the device list.
+   If the lookup fails or finds no gateway, the page offers retry or cancellation. A successful
+   preview with a gateway enables **Konto verknüpfen** to confirm the link.
+4. **Return to Alexa.** The simulated Alexa client redeems a single-use code at `POST /oauth/token` to complete the
    link and receive a one-hour access token and a separate refresh token. Alexa's own exchange
    uses PKCE. The provider tokens stay on the server.
 
@@ -56,8 +55,8 @@ requests, the test advanced only the in-memory TypeScript broker's clock to trig
 early refresh. The refresh token stayed the same in this run. Unlinking blocked further
 access through the local broker.
 
-**Still pending.** Verify first-time sign-in and renewal with the registered provider client,
-then test device access and unlinking in the Alexa app using that authorization.
+**Still pending.** Confirm how the provider supports first-time authorization and renewal,
+then verify linking, discovery, renewal, and unlinking in a separate Alexa staging skill.
 
 ## Run the tests
 
@@ -81,7 +80,7 @@ npm run test:browser
 
 ### Optional live check on macOS
 
-The [interactive test](test/live.ts) bypasses the public browser flow. It uses macOS dialogs
+The [interactive test](test/live.ts) runs independently of both Alexa linking flows. It uses macOS dialogs
 to collect a test account's credentials and the community `ha-velux-active` Python client to
 sign in directly at `api.netatmo.com`. It keeps tokens in memory and sends no device commands.
 
