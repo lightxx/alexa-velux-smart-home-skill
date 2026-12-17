@@ -1,0 +1,27 @@
+{
+  "name": "alexa-velux-smart-home-skill",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test:live": "npm run build && node dist/test/live.js",
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "test:dynamo": "npm run build && node scripts/test-dynamo.mjs",
+    "verify": "npm test && npm run test:dynamo"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "3.1192.0",
+    "@aws-sdk/client-kms": "3.1192.0",
+    "@aws-sdk/client-secrets-manager": "3.1192.0",
+    "@aws-sdk/lib-dynamodb": "3.1192.0",
+    "oauth4webapi": "3.8.9"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "8.10.165",
+    "@types/node": "24.19.5",
+    "typescript": "7.0.2"
+  }
+}
