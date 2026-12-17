@@ -9,7 +9,7 @@ import { hash, random, row } from "../src/store.js";
 import { handler, service } from "../src/lambda.js";
 import { MemoryStore } from "./local.js";
 import { DevelopmentPairing } from "../src/pairing.js";
-import { Linking } from "../src/http.js";
+import { DEVICE_NOTICE, Linking } from "../src/http.js";
 import { discover, gateways } from "../src/development.js";
 import { inventory } from "../src/inventory.js";
 
@@ -54,17 +54,53 @@ async function inviteFixture() {
     const html = await page.text();
     const state = /name="state" value="([^"]+)"/.exec(html)![1]!;
     assert.doesNotMatch(html, /type="password"|Konto verknüpfen|Küche|Süd|Mac|Computer|<details>/);
-    assert.equal((html.match(/<input /g) ?? []).length, 2);
-    const submit = (invite = digits, override = {}, extra = {}) => linking.handle(new Request(origin + "/oauth/callback", {
+    assert.equal((html.match(/<input /g) ?? []).length, 3);
+    assert.match(html, /VELUX-Nutzungsbedingungen/);
+    const form = (body: URLSearchParams, override = {}) => linking.handle(new Request(origin + "/oauth/callback", {
       method: "POST", headers: { cookie, origin, "content-type": "application/x-www-form-urlencoded", ...override },
-      body: new URLSearchParams({ state, invite, ...extra }),
+      body,
     }));
+    const submit = (invite = digits, override = {}, extra = {}) =>
+      form(new URLSearchParams({ state, invite, notice: DEVICE_NOTICE, ...extra }), override);
     const visit = (action = "code=confirm") => linking.handle(new Request(
       origin + "/oauth/callback?state=" + state + "&" + action, { headers: { cookie } }));
-    return { submit, visit };
+    return { submit, visit, form, state };
   };
   return { old, digits, broker, stats, result, verifier, open, ...await open() };
 }
+
+test("the device notice is mandatory before claiming an invite, reading devices or linking", async () => {
+  const { digits, form, state, result, visit, submit } = await inviteFixture();
+  for (const values of [[], [""], ["false"], ["outdated"], [DEVICE_NOTICE, DEVICE_NOTICE]]) {
+    const body = new URLSearchParams({ state, invite: digits });
+    for (const value of values) body.append("notice", value);
+    const response = await form(body);
+    assert.equal(response.status, 400);
+    assert(!response.headers.has("location"));
+    assert(!(await response.text()).includes(digits));
+  }
+  assert.doesNotMatch(await (await visit()).text(), /Konto verknüpfen/);
+  assert.equal(result.reads, 0);
+  assert(await store.read("invite", hash(digits)));
+  assert.match(await (await submit()).text(), /6 Geräte gefunden/);
+  assert.equal(result.reads, 1);
+  const pairing = await store.read("pairing", hash(state));
+  assert.equal(pairing?.data.notice, DEVICE_NOTICE);
+  assert(await store.commit({ before: pairing!, after: row("pairing", hash(state), pairing!.expiresAt,
+    { ...pairing!.data, notice: "outdated" }) }));
+  assert.equal((await visit()).status, 400);
+  assert.equal(result.reads, 1);
+});
+
+test("canceling before acknowledgment leaves the invite and the existing link intact", async () => {
+  const { digits, result, visit, broker, old, stats } = await inviteFixture();
+  const cancel = await visit("error=access_denied");
+  assert.equal(cancel.status, 302);
+  assert.equal(new URL(cancel.headers.get("location")!).searchParams.get("error"), "access_denied");
+  assert.equal(result.reads, 0);
+  assert(await store.read("invite", hash(digits)));
+  assert.equal((await broker.withAccess(old.access_token, inspect)).access, stats.access);
+});
 
 test("single-use relink shows the action before escaped VELUX devices, then transfers one grant at PKCE redemption", async () => {
   const { submit, visit, open, old, broker, digits, stats, verifier, result } = await inviteFixture();

@@ -3,6 +3,7 @@ import { hash, row, type Store, type Clock, type Vault, type ProviderTokens, typ
 import { inventory } from "./inventory.js";
 import { codePage, reviewPage, homePage } from "./pairing-page.js";
 import { InvalidGrant } from "./broker.js";
+import { DEVICE_NOTICE } from "./http.js";
 
 export class DevelopmentPairing {
   readonly homePage = homePage;
@@ -29,11 +30,11 @@ export class DevelopmentPairing {
       const digits = invite.replaceAll(" ", "");
       const ticket = /^[0-9]{16}$/.test(digits) && await this.store.read("invite", hash(digits));
       if (!ticket || ticket.expiresAt <= this.now()) return codePage(state, true);
-      const after = row("pairing", id, expiresAt, { prior: ticket.data, reviewed: false });
+      const after = row("pairing", id, expiresAt, { prior: ticket.data, reviewed: false, notice: DEVICE_NOTICE });
       if (!await this.store.commit({ before: ticket }, { after })) return codePage(state, true);
       entry = after;
     }
-    if (entry.expiresAt <= this.now()) throw new InvalidGrant();
+    if (entry.expiresAt <= this.now() || entry.data.notice !== DEVICE_NOTICE) throw new InvalidGrant();
     if (code === "confirm" && entry.data.reviewed) return undefined;
     let result;
     try {
@@ -55,7 +56,8 @@ export class DevelopmentPairing {
 
   async exchange(query: URLSearchParams, state: string) {
     const before = await this.store.read("pairing", hash(state));
-    if (query.get("code") !== "confirm" || !before?.data.reviewed || before.expiresAt <= this.now() ||
+    if (query.get("code") !== "confirm" || !before?.data.reviewed || before.data.notice !== DEVICE_NOTICE ||
+        before.expiresAt <= this.now() ||
         !await this.store.commit({ before })) throw new InvalidGrant();
     return this.tokens(before.data.prior);
   }

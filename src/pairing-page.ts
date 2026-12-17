@@ -1,4 +1,4 @@
-import { escape } from "./http.js";
+import { DEVICE_NOTICE, escape } from "./http.js";
 import type { Device } from "./inventory.js";
 
 const paths = {
@@ -37,9 +37,14 @@ header{color:#145c54;font-size:.95rem;font-weight:700;margin-bottom:1.65rem}
 h1{font-size:clamp(1.65rem,7.6vw,2rem);line-height:1.16;letter-spacing:-.035em;margin:.5rem 0 .65rem}
 p{color:#425963;margin:.65rem 0 1.15rem}
 a{display:block;text-align:center;padding:.75rem;color:#285561;font-weight:600;text-underline-offset:.2rem}
-input,button{font:inherit;width:100%;border-radius:.7rem;border:1px solid #97adaf;padding:.85rem}
+input[type=text],button{font:inherit;width:100%;border-radius:.7rem;border:1px solid #97adaf;padding:.85rem}
 button.primary{font-weight:650;cursor:pointer;border:none}
-label{font-weight:600;display:block;margin-bottom:.4rem}input{font-size:1.13rem;letter-spacing:.08em;margin-bottom:.95rem}
+label{font-weight:600;display:block;margin-bottom:.4rem}input[type=text]{font-size:1.13rem;letter-spacing:.08em;margin-bottom:.95rem}
+.notice{display:flex;align-items:flex-start;gap:.72rem;padding:.9rem;border-radius:.75rem;
+background:#fff;border:1px solid #d6e2e2;margin:0 0 1rem}
+.notice input{width:1.35rem;height:1.35rem;flex:none;accent-color:#086255;margin:.06rem 0 0;cursor:pointer}
+.notice label{font-size:.94rem;font-weight:450;cursor:pointer}
+.notice a{display:inline;padding:0;font-size:.86rem}
 :focus-visible{outline:3px solid #286bc3;outline-offset:3px}
 .primary{justify-content:center;gap:.7rem;min-height:3.25rem;text-decoration:none;background:#086255;color:#fff;border-radius:.8rem}
 .primary:active,.primary:hover{background:#064c43}
@@ -73,16 +78,21 @@ function actions(state: string, action: "review" | "confirm", label: string) {
 
 export function codePage(state: string, invalid = false) {
   return page(`<h1>Testkonto mit Alexa verbinden</h1>
-<p>Gib den einmaligen Testcode ein, um deine Geräte aus der letzten VELUX Anmeldung abzurufen.</p>
+<p>Der Testcode gilt zehn Minuten. Gib hier niemals dein VELUX-Passwort ein.</p>
 ${invalid ? '<aside role="alert">Der Code ist ungültig, abgelaufen oder bereits verwendet. Prüfe den Code und versuche es erneut.</aside>' : ""}
 <form action="/oauth/callback" method="post">
 <input type="hidden" name="state" value="${escape(state)}">
 <label for="invite">Einmaliger Testcode</label>
 <input id="invite" type="text" name="invite" autocomplete="one-time-code" inputmode="numeric" placeholder="16 Ziffern" pattern="[0-9 ]{16,19}" maxlength="19" required>
+<div class="notice">
+<input id="notice" type="checkbox" name="notice" value="${DEVICE_NOTICE}" required autocomplete="off">
+<div><label for="notice">Ich verstehe, dass dieser unabhängige Test gegen die VELUX-Nutzungsbedingungen verstoßen kann. Ich erlaube dem Skill, meine Geräteliste abzurufen.</label>
+<a href="https://www.velux.at/rechtliche-informationen/active-nutzungsbedingungen" rel="noreferrer">VELUX ACTIVE · Abschnitt 13.2</a></div>
+</div>
 <button class="primary" type="submit">Geräte anzeigen${icon("arrow")}</button>
 </form>
 <a href="/oauth/callback?state=${encodeURIComponent(state)}&amp;error=access_denied">Abbrechen</a>
-<small>Der Testcode gilt zehn Minuten. Gib hier kein VELUX Passwort ein.</small>
+<small>Erst im nächsten Schritt entscheidest du, ob du dein Konto mit Alexa verknüpfst.</small>
 `);
 }
 

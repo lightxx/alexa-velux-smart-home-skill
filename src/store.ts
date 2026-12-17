@@ -21,7 +21,7 @@ export interface Flow {
 }
 interface Records {
   invite: PriorLink;
-  pairing: { prior: PriorLink; reviewed: boolean };
+  pairing: { prior: PriorLink; reviewed: boolean; notice: string };
   flow: { sealed: string };
   code: { redirect: string; challenge: string; link: string; sealed: string; prior?: PriorLink };
   link: { sealed: string; refreshingUntil?: number };

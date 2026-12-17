@@ -2,6 +2,9 @@ import { Broker, InvalidGrant } from "./broker.js";
 import { equal, hash, random, row, type Flow } from "./store.js";
 import { https, type Provider } from "./provider.js";
 
+// Change this value when the scope or wording of the device notice changes.
+export const DEVICE_NOTICE = "device-list-v1";
+
 export type LinkProvider = Pick<Provider, "start" | "exchange"> & {
   homePage?: () => string;
   pairingPage?: (state: string) => string;
@@ -99,7 +102,8 @@ export class Linking {
         if (body.length > 256) throw new BadRequest();
         const params = new URLSearchParams(body);
         const get = fields(params);
-        if (params.size !== 2 || !params.has("invite")) throw new BadRequest();
+        if (params.size !== 3 || !params.has("invite") || get("notice") !== DEVICE_NOTICE)
+          throw new BadRequest();
         result = await this.finish(new URLSearchParams({ state: get("state"), code: "review" }),
           request.headers.get("cookie") ?? "", get("invite"));
       } else if (request.method === "POST" && ["/oauth/token", "/oauth/revoke"].includes(url.pathname)) {
