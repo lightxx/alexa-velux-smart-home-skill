@@ -6,12 +6,14 @@ only gateways as hubs. Individual device status and voice control are still pend
 
 The [private development skill](src/development.ts) is deployed. It uses a single-use invitation
 to reconnect an already authorized account. A live test verified device retrieval for that
-account. First-time sign-in through the provider still needs live verification.
+account. For the remaining work, start with the
+[first-time account-linking checklist](docs/account-linking-next-steps.md).
 
-## How first-time account linking works
+## How the first-time prototype works
 
-The [standard Lambda](src/lambda.ts) implements the intended public flow. It needs no invitation
-or desktop helper. **Your VELUX password is sent once to VELUX to sign in and is never stored.**
+The [standard Lambda](src/lambda.ts) is an undeployed prototype from PR #4.
+The following steps describe its behavior in tests. First-time authorization
+with a real account remains open.
 
 1. **Enter your VELUX credentials.** Alexa opens the German setup page at `GET /oauth/authorize`.
    Check the box to allow the skill to read your device list, enter your VELUX email and password,
