@@ -13,14 +13,14 @@ after(close);
 const gateway = { type: "NXG", name: "Bridge", id: "private-hub-id" };
 const window = { type: "NXO", velux_type: "window", name: "<Fenster>", room_id: "room-id", id: "private-window-id" };
 const consent = "/oauth/consent";
-const preview = { action: "preview", notice: DEVICE_NOTICE };
+const authorize = "/oauth/authorize";
 const cancel = { action: "cancel" };
 const directive = (token: string) => ({
   header: { namespace: "Alexa.Discovery", name: "Discover", payloadVersion: "3" },
   payload: { scope: { type: "BearerToken", token } },
 });
 
-async function start() {
+async function openForm() {
   const { broker, provider, params, stats } = fixture(store);
   const verifier = random();
   params.set("code_challenge", hash(verifier));
@@ -52,21 +52,35 @@ async function start() {
   }
   const landing = await send("/oauth/authorize?" + params);
   assert.equal(landing.status, 200);
-  assert.match(landing.body, /Bei VELUX anmelden/);
-  assert.doesNotMatch(landing.body, /<input|Testcode|alexa\/opaque/);
-  const url = new URL(/class="primary" href="([^"]+)"/.exec(landing.body)![1]!.replaceAll("&amp;", "&"));
+  assert.match(landing.body, /Weiter zu VELUX/);
+  assert.match(landing.body, /type="checkbox"[^>]+required/);
+  assert.doesNotMatch(landing.body, / checked|Testcode|alexa\/opaque|vendor\.example|password|username/i);
+  const cookie = landing.cookie.split(";")[0]!;
+  const key = /name="state" value="([\w-]{43})"/.exec(landing.body)![1]!;
+  const accept = (values: Record<string, string> = { notice: DEVICE_NOTICE }, session = cookie,
+                  headers?: Record<string, string>) =>
+    send(authorize, session, new URLSearchParams({ state: key, ...values }), headers);
+  const callback = (suffix = "code=vendor-code") => send("/oauth/callback?state=" + key + "&" + suffix, cookie);
+  return { accept, callback, cookie, key, landing, params, reads, routes, send, stats, verifier,
+    setRead: (next: typeof read) => { read = next; } };
+}
+
+async function start() {
+  const app = await openForm();
+  const { send, stats, params, verifier } = app;
+  const accepted = await app.accept();
+  assert.equal(accepted.status, 303);
+  const url = new URL(accepted.location);
   assert.equal(url.origin, config.provider.issuer);
   const upstream = url.searchParams.get("state")!;
   stats.challenge = url.searchParams.get("code_challenge")!;
   assert.notEqual(stats.challenge, hash(verifier));
   assert.notEqual(upstream, params.get("state"));
-  const cookie = landing.cookie.split(";")[0]!;
-  const callback = (suffix = "code=vendor-code") => send("/oauth/callback?state=" + upstream + "&" + suffix, cookie);
+  assert.equal(upstream, app.key);
   const token = (body: Record<string, string>, path = "/oauth/token") =>
     send(path, "", new URLSearchParams(body), { authorization: basic });
   const redeem = (code: string) => token({ code, grant_type: "authorization_code", code_verifier: verifier, redirect_uri: redirect });
-  return { callback, cookie, send, upstream, stats, reads, params, redeem, token, routes,
-    setRead: (next: typeof read) => { read = next; } };
+  return { ...app, upstream, redeem, token };
 }
 
 async function pending() {
@@ -80,7 +94,7 @@ async function pending() {
   const post = (values: Record<string, string>, cookie = app.cookie, headers?: Record<string, string>) =>
     app.send(consent, cookie, new URLSearchParams({ state: key, ...values }), headers);
   const review = async () => {
-    const page = await post(preview);
+    const page = await get();
     assert.equal(page.status, 200);
     const proof = /name="proof" value="([\w-]{43})"/.exec(page.body)?.[1];
     assert(proof);
@@ -106,15 +120,12 @@ test("hosted login holds an encrypted grant until review, then discovers only op
   const app = await pending();
   assert.equal(app.stats.login, 1);
   assert.equal((await app.callback()).status, 400);
-  const notice = await app.get();
-  assert.equal(notice.status, 200);
-  assert.equal(notice.headers["cache-control"], "no-store");
-  assert.equal(notice.headers["referrer-policy"], "strict-origin");
-  assert.match(String(notice.headers["content-security-policy"]), /form-action 'self' https:\/\/alexa.example/);
-  assert.match(notice.body, /type="checkbox"[^>]+required/);
-  assert.doesNotMatch(notice.body, / checked|Testcode|Konto verknüpfen|vendor-code/);
   assert.deepEqual(app.reads, []);
   const { page, confirm } = await app.review();
+  assert.equal(page.headers["cache-control"], "no-store");
+  assert.equal(page.headers["referrer-policy"], "strict-origin");
+  assert.match(String(page.headers["content-security-policy"]), /form-action 'self' https:\/\/alexa.example/);
+  assert.doesNotMatch(page.body, /type="checkbox"|Testcode|vendor-code/);
   assert.match(page.body, /2 Geräte gefunden/);
   assert.match(page.body, /&lt;Fenster&gt;/);
   assert.match(page.body, /Süd &amp; West/);
@@ -125,7 +136,7 @@ test("hosted login holds an encrypted grant until review, then discovers only op
   assert.equal(row?.data.notice, DEVICE_NOTICE);
   assert.equal(row?.data.proofHash, hash(confirm.proof));
   for (const secret of [app.stats.access, app.stats.refreshValue, app.params.get("state")!, app.cookie])
-    assert(!(JSON.stringify(row) + page.body + notice.body).includes(secret));
+    assert(!(JSON.stringify(row) + page.body + app.landing.body).includes(secret));
   for (const value of ["Fenster", gateway.id, app.key, confirm.proof])
     assert(!JSON.stringify(row).includes(value));
 
@@ -164,21 +175,68 @@ test("hosted login holds an encrypted grant until review, then discovers only op
   assert.equal(app.reads.length, 3);
 });
 
-test("missing or forged consent, cross-origin submissions and early confirmation never read devices", async () => {
+test("the first page enforces one current acknowledgment before provider authorization", async () => {
+  const app = await openForm();
+  const { key, cookie, landing, accept, callback, send } = app;
+  assert.equal(landing.headers["referrer-policy"], "strict-origin");
+  assert.match(String(landing.headers["content-security-policy"]), /form-action 'self' https:\/\/vendor.example/);
+  assert.equal((await callback()).status, 400);
+  const pending = await store.read("flow", hash(key));
+  assert(pending?.data.pendingUrl);
+  assert.doesNotMatch(JSON.stringify(pending), /vendor\.example|opaque|code_challenge/);
+  const valid = { notice: DEVICE_NOTICE };
+  const invalid: Record<string, string>[] = [{}, { notice: "" }, { notice: "old" }, { ...valid, state: random() },
+    { ...valid, password: "discard" }, { ...valid, username: "discard" }, { ...valid, redirect_uri: redirect }];
+  for (const values of invalid) assert.equal((await accept(values)).status, 400);
+  for (const browser of ["", "__Host-link=" + random()]) assert.equal((await accept(valid, browser)).status, 400);
+  for (const origin of ["null", "", "https://foreign.example"])
+    assert.equal((await accept(valid, cookie, { origin })).status, 400);
+  assert.equal((await accept(valid, cookie, { "content-type": "text/plain" })).status, 400);
+  const duplicate = new URLSearchParams({ state: key, ...valid });
+  duplicate.append("notice", DEVICE_NOTICE);
+  assert.equal((await send(authorize, cookie, duplicate)).status, 400);
+  assert.equal((await send(authorize + "?extra=1", cookie, new URLSearchParams({ state: key, ...valid }))).status, 400);
+  const results = await Promise.all([accept(), accept()]);
+  assert.deepEqual(results.map(r => r.status).sort(), [303, 400]);
+  assert.equal(new URL(results.find(r => r.status === 303)!.location).origin, config.provider.issuer);
+  const after = await store.read("flow", hash(key));
+  assert.equal(after?.data.pendingUrl, undefined);
+  assert.equal(after?.data.notice, DEVICE_NOTICE);
+  assert.equal(after?.expiresAt, pending.expiresAt);
+  assert.equal((await accept()).status, 400);
+  assert.equal(app.stats.login, 0);
+  assert.deepEqual(app.reads, []);
+});
+
+test("canceling or timing out at the first page never starts a provider exchange", async () => {
+  const app = await openForm();
+  const canceled = await app.callback("error=access_denied");
+  assert.equal(canceled.status, 302);
+  assert.equal(new URL(canceled.location).searchParams.get("state"), app.params.get("state"));
+  assert.equal(new URL(canceled.location).searchParams.get("error"), "access_denied");
+  assert.equal((await app.accept()).status, 400);
+  const expired = await openForm();
+  expired.stats.time += 600;
+  assert.equal((await expired.accept()).status, 400);
+  assert.equal(app.stats.login + expired.stats.login, 0);
+});
+
+test("cross-origin submissions and early confirmation never read devices", async () => {
   const app = await pending();
   const other = "__Host-link=" + random();
-  const invalid: Record<string, string>[] = [{ action: "preview" }, { ...preview, notice: "old" },
-    { ...preview, password: "discard" }, { action: "confirm", proof: random() },
-    { ...preview, state: random() }, { action: "unknown" }];
-  for (const input of invalid)
-    assert.equal((await app.post(input)).status, 400);
-  for (const cookie of ["", other]) assert.equal((await app.post(preview, cookie)).status, 400);
+  const invalid: Record<string, string>[] = [{ action: "preview" }, { ...cancel, password: "discard" },
+    { action: "confirm", proof: random() }, { ...cancel, state: random() }, { action: "unknown" }];
+  for (const input of invalid) assert.equal((await app.post(input)).status, 400);
+  for (const cookie of ["", other]) {
+    assert.equal((await app.send(consent + "?state=" + app.key, cookie)).status, 400);
+    assert.equal((await app.post(cancel, cookie)).status, 400);
+  }
   for (const origin of ["null", "", "https://foreign.example"])
-    assert.equal((await app.post(preview, app.cookie, { origin })).status, 400);
-  assert.equal((await app.post(preview, app.cookie, { "content-type": "text/plain" })).status, 400);
+    assert.equal((await app.post(cancel, app.cookie, { origin })).status, 400);
+  assert.equal((await app.post(cancel, app.cookie, { "content-type": "text/plain" })).status, 400);
   assert.equal((await app.send(consent + "?state=" + app.key + "&action=confirm", app.cookie)).status, 400);
-  const body = new URLSearchParams({ state: app.key, ...preview });
-  body.append("notice", DEVICE_NOTICE);
+  const body = new URLSearchParams({ state: app.key, ...cancel });
+  body.append("action", "cancel");
   assert.equal((await app.send(consent, app.cookie, body)).status, 400);
   assert.equal((await app.send(consent + "?state=x", app.cookie, body)).status, 400);
   assert.deepEqual(app.reads, []);
@@ -208,12 +266,12 @@ test("unavailable and empty results allow retry, invalidate old proofs and never
   const app = await pending();
   const { confirm } = await app.review();
   app.setRead(async () => { throw new Error("sensitive-outage"); });
-  const failure = await app.post(preview);
+  const failure = await app.get();
   assert.match(failure.body, /role="alert"/);
   assert.doesNotMatch(failure.body, /sensitive-outage|Konto verknüpfen/);
   assert.equal((await app.post(confirm)).status, 400);
   app.setRead(async () => [window]);
-  const empty = await app.post(preview);
+  const empty = await app.get();
   assert.match(empty.body, /Kein Gateway/);
   assert.doesNotMatch(empty.body, /Konto verknüpfen/);
   app.setRead(async () => [gateway]);
@@ -226,7 +284,7 @@ test("unavailable and empty results allow retry, invalidate old proofs and never
 test("the original deadline holds during a slow preview and after a successful review", async () => {
   const slow = await pending();
   slow.setRead(async () => { slow.stats.time += 600; return [gateway]; });
-  assert.equal((await slow.post(preview)).status, 400);
+  assert.equal((await slow.get()).status, 400);
   const app = await pending();
   const { confirm } = await app.review();
   app.stats.time += 600;
@@ -241,7 +299,7 @@ test("cancellation during an in-flight lookup cannot restore the pending grant",
     cancellationStatus = (await app.post(cancel)).status;
     return [gateway];
   });
-  const late = await app.post(preview);
+  const late = await app.get();
   assert.equal(cancellationStatus, 303);
   assert.equal(late.status, 400);
   assert.doesNotMatch(late.body, /Bridge|Konto verknüpfen/);

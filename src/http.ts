@@ -53,13 +53,18 @@ export class Linking {
 
   async handle(request: Request) {
     let result: Response;
+    let providerOrigin = "";
     try {
       const url = new URL(request.url);
       if (url.origin !== this.config.origin || url.search.length > 8192) throw new BadRequest();
       if (request.method === "GET" && url.pathname === "/" && this.provider.homePage) {
         result = new Response(this.provider.homePage(), { headers: { "content-type": "text/html; charset=utf-8" } });
       } else if (request.method === "GET" && url.pathname === "/oauth/authorize") {
-        result = await this.authorize(url.searchParams);
+        const page = await this.authorize(url.searchParams);
+        result = page.response;
+        providerOrigin = page.providerOrigin;
+      } else if (this.consent && request.method === "POST" && url.pathname === "/oauth/authorize") {
+        result = await this.consent.accept(request, url);
       } else if (this.consent && url.pathname === "/oauth/consent") {
         result = await this.consent.handle(request, url);
       } else if (request.method === "GET" && url.pathname === "/oauth/callback") {
@@ -90,7 +95,8 @@ export class Linking {
       // no-referrer makes browsers send Origin: null on a form POST. Send only the
       // origin, never the OAuth query, while still requiring an exact Origin match.
       result.headers.set("referrer-policy", "strict-origin");
-      const targets = this.consent ? this.config.redirects.map(url => " " + new URL(url).origin).join("") : "";
+      const targets = providerOrigin ? " " + providerOrigin :
+        this.consent ? this.config.redirects.map(url => " " + new URL(url).origin).join("") : "";
       result.headers.set("content-security-policy", securityHeaders["content-security-policy"]
         .replace("form-action 'none'", "form-action 'self'" + targets));
     }
@@ -109,15 +115,25 @@ export class Linking {
     const id = hash(upstreamState);
     const flow: Flow = { state, redirect, challenge, browser: hash(browser), verifier };
     const sealed = await this.broker.vault.seal("flow", id, JSON.stringify(flow));
-    const url = await this.provider.start(upstreamState, this.callback, verifier);
-    if (!await this.broker.store.commit({ after: row("flow", id, this.broker.now() + 600, { sealed }) }))
+    const data: { sealed: string; pendingUrl?: string } = { sealed };
+    let providerOrigin = "";
+    if (this.consent) {
+      // Build the authorization URL locally. The browser only gets it after acceptance.
+      const url = new URL(await this.provider.start(upstreamState, this.callback, verifier));
+      if (url.protocol !== "https:" || url.username || url.password || url.hash ||
+          url.searchParams.get("state") !== upstreamState) throw new Error("Invalid authorization URL");
+      providerOrigin = url.origin;
+      data.pendingUrl = await this.broker.vault.seal("authorization", id, url.href);
+    }
+    if (!await this.broker.store.commit({ after: row("flow", id, this.broker.now() + 600, data) }))
       throw new Error("Storage conflict");
     const cancel = destination(this.callback, upstreamState, "error", "access_denied");
-    const body = this.consent ? this.consent.landing(url, cancel) : this.provider.pairingPage!(upstreamState);
-    return new Response(body, { headers: {
+    const body = this.consent ? this.consent.landing(upstreamState, cancel) : this.provider.pairingPage!(upstreamState);
+    const response = new Response(body, { headers: {
       "content-type": "text/html; charset=utf-8",
       "set-cookie": "__Host-link=" + browser + "; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax",
     } });
+    return { response, providerOrigin };
   }
 
   private async finish(query: URLSearchParams, cookie: string, invite?: string) {
@@ -128,6 +144,8 @@ export class Linking {
     const before = await this.broker.read("flow", id);
     const flow: Flow = JSON.parse(await this.broker.vault.open("flow", id, before.data.sealed));
     if (!equal(flow.browser, hash(browser))) throw new BadRequest();
+    if (this.consent && !get("error") && (before.data.pendingUrl || before.data.notice !== DEVICE_NOTICE))
+      throw new BadRequest();
     if (!get("error") && this.provider.review) {
       const page = await this.provider.review(state, get("code"), before.expiresAt, invite);
       if (page !== undefined) return new Response(page, {

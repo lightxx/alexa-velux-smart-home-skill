@@ -4,7 +4,7 @@ import { KmsVault } from "../src/aws.js";
 import { after, test } from "node:test";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { fixture, testStore, dynamo, config, basic, redirect } from "./fixture.js";
-import { InvalidGrant, TemporarilyUnavailable } from "../src/broker.js";
+import { Broker, InvalidGrant, TemporarilyUnavailable } from "../src/broker.js";
 import { hash, random, row } from "../src/store.js";
 import { handler } from "../src/lambda.js";
 import { service } from "../src/service.js";
@@ -299,6 +299,30 @@ test("explicit expiry even if DynamoDB TTL has not deleted the record", async ()
   assert.equal((await post(renewal)).status, 200);
   stats.time += 365 * 86400;
   assert.equal((await post(renewal)).status, 400);
+});
+
+test("fresh brokers can read the original and rotated provider grant from encrypted storage", async () => {
+  const { link, vault, provider, stats, initial } = fixture(store);
+  const fresh = () => new Broker(store, vault, provider, () => stats.time);
+  let alexa = await link();
+  const { id } = await fresh().withAccess(alexa.access_token, inspect);
+  for (let generation = 0; generation <= 2; generation++) {
+    if (generation) {
+      stats.time += 10800;
+      alexa = await fresh().renew(alexa.refresh_token);
+    }
+    const current = await fresh().withAccess(alexa.access_token, inspect);
+    assert.equal(current.id, id);
+    assert.equal(current.access, stats.access);
+    assert.equal(stats.refresh, generation);
+    if (generation) assert.notEqual(stats.refreshValue, initial);
+    const saved = await fresh().read("link", id);
+    for (const secret of [initial, stats.access, stats.refreshValue, alexa.access_token, alexa.refresh_token])
+      assert(!JSON.stringify(saved).includes(secret));
+    assert.deepEqual(JSON.parse(await vault.open("provider", id, saved.data.sealed)), {
+      access: stats.access, refresh: stats.refreshValue, expires: stats.time + 10800,
+    });
+  }
 });
 
 for (const rotate of [true, false]) {

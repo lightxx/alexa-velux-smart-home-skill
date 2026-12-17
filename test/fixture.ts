@@ -77,15 +77,20 @@ export function fixture(store: Store) {
     const session = page.headers.get("set-cookie")!;
     assert.match(session, /HttpOnly; Secure; SameSite=Lax/);
     const html = await page.text();
-    assert.doesNotMatch(html, /<input|password|alexa\/opaque/i);
-    const url = new URL(/class="primary" href="([^"]+)"/.exec(html)![1]!.replaceAll("&amp;", "&"));
+    assert.doesNotMatch(html, /password|alexa\/opaque|vendor\.example/i);
+    const cookie = session.split(";")[0]!;
+    const key = /name="state" value="([\w-]{43})"/.exec(html)![1]!;
+    const accepted = await app.handle(new Request(origin + "/oauth/authorize", {
+      method: "POST", headers: { origin, cookie }, body: new URLSearchParams({ state: key, notice: DEVICE_NOTICE }),
+    }));
+    assert.equal(accepted.status, 303);
+    const url = new URL(accepted.headers.get("location")!);
     assert.equal(url.origin, config.provider.issuer);
     const state = url.searchParams.get("state")!;
     assert.notEqual(state, params.get("state"));
     stats.challenge = url.searchParams.get("code_challenge")!;
     assert.notEqual(stats.challenge, hash(verifier));
     const query = new URLSearchParams({ state, code: "vendor-code" });
-    const cookie = session.split(";")[0]!;
     const callback = (value = cookie) => app.handle(new Request(origin + "/oauth/callback?" + query,
       { headers: { cookie: value } }));
     return { callback, query, cookie };
@@ -100,7 +105,7 @@ export function fixture(store: Store) {
     const submit = (values: Record<string, string>) => app.handle(new Request(origin + review.pathname, {
       method: "POST", headers: { origin, cookie }, body: new URLSearchParams({ state, ...values }),
     }));
-    const preview = await submit({ action: "preview", notice: DEVICE_NOTICE });
+    const preview = await app.handle(new Request(review, { headers: { cookie } }));
     const proof = /name="proof" value="([\w-]{43})"/.exec(await preview.text())?.[1];
     assert(proof);
     const response = await submit({ action: "confirm", proof });

@@ -1,17 +1,53 @@
 # Authentication interface for Alexa account linking
 
-**The remaining integration is first-time provider authentication and renewal
-([#1](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/1)).**
-Start with [`Provider`](../src/provider.ts). It already implements OAuth 2.0
-authorization code exchange with S256 PKCE and token refresh. Check the registered
-client's endpoints, authentication method, scopes and token responses against
-this contract. The [shared device reader](../src/inventory.ts) is complete
-([#2](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/2)).
+Alexa opens the skill's German setup page at
+`https://velux.t-h.cc/oauth/authorize` with its account-linking parameters.
+The hosted flow asks for permission to read the device list. **Weiter zu VELUX**
+opens the provider's sign-in page. On return, the skill displays the devices
+with **Konto verknüpfen** above the list. There is no separate skill account,
+registration, passkey, test code or desktop helper in this flow. Only the
+provider receives the VELUX username and password.
 
-Alexa is a client of the linking service. The linking service is a client of
-the device provider. Each relationship has its own client registration, redirect
-URI, state, PKCE verifier and tokens. The user signs in on the provider's site.
-The linking service has no endpoint for submitting a VELUX password.
+This is the target flow for the [standard Lambda](../src/lambda.ts). The
+existing [private deployment](../src/development.ts) still uses test invitations.
+Its live test established device access for an existing grant. First-time
+provider authorization still needs a live test.
+
+## What you need to do for issue #1
+
+[First-time authorization and renewal](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/1)
+is the only assigned integration task. The [shared device reader](../src/inventory.ts)
+is complete ([#2](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/2)).
+No new token database or device client is needed.
+
+1. **Check the provider registration.** Confirm the issuer, authorization and
+   token endpoints, client authentication method, S256 PKCE, refresh support
+   and permissions for reading homes. Register the exact callback URI for the
+   environment under test. For the target domain it is
+   `https://velux.t-h.cc/oauth/callback`.
+2. **Configure the client privately.** Fill the `provider` section of the
+   [standard Lambda secret](#standard-lambda-configuration). If the provider
+   supports the contract below, this step requires **no source changes**.
+3. **Adapt only confirmed differences.** Use the file map below for any
+   provider-specific changes. Keep the three method signatures and return
+   types stable. Use synthetic values in the repository and tests.
+4. **Verify the grant.** Check that exchange and renewal return a usable
+   provider bearer, the effective refresh token and an absolute expiry in
+   seconds. The separate [staging check](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/3)
+   covers the Alexa app, device access and unlinking.
+
+### File map
+
+| File | Responsibility and when to edit |
+| --- | --- |
+| [`src/provider.ts`](../src/provider.ts) | Main integration point. `ProviderConfig` and the constructor configure the registered OAuth client. `start`, `exchange`, `tokens` and `refresh` handle redirects, grant validation, normalization and renewal. Change only the operations that differ from the provider contract. Keep `https` and `Relink` available to the rest of the service. |
+| [`test/fixture.ts`](../test/fixture.ts) | Simulates the provider. Update its request checks and synthetic responses alongside any protocol change. |
+| [`test/auth.test.ts`](../test/auth.test.ts) | Add regression cases for changed grant behavior, rotation, expiry and permanent or temporary errors. |
+| [`src/lambda.ts`](../src/lambda.ts) | Creates the provider from the secret, passes it to the broker and supplies it to the HTTP service. Only constructor or dependency changes need wiring here. |
+| [`src/pairing-page.ts`](../src/pairing-page.ts) and [`src/forms.ts`](../src/forms.ts) | Existing German setup, device review, cancellation and notice version. If the notice wording or scope changes, update `DEVICE_NOTICE` with it. |
+| [`src/http.ts`](../src/http.ts) and [`src/consent.ts`](../src/consent.ts) | Existing Alexa request validation, single-use acceptance, callback, preview and final confirmation. No changes needed for a compatible OAuth client. |
+| [`src/store.ts`](../src/store.ts), [`src/aws.ts`](../src/aws.ts) and [`src/broker.ts`](../src/broker.ts) | Existing grant type, KMS encryption, DynamoDB transactions, renewal and revocation. These stay independent of the provider's wire format. |
+| [`test/hosted.test.ts`](../test/hosted.test.ts) and [`test/phone.ts`](../test/phone.ts) | Exercise the HTTP flow and mobile screens. Run both after any provider change. |
 
 ## TypeScript reference
 
@@ -39,7 +75,7 @@ interface HostedProvider {
 
 | Method | Responsibility |
 | --- | --- |
-| `start` | Return the provider's HTTPS authorization URL with the supplied state, callback, client ID, scope, `response_type=code` and S256 challenge. Keep the verifier on the server. |
+| `start` | Build the provider's HTTPS authorization URL locally without contacting the provider. Return it with the supplied state, callback, client ID, scope, `response_type=code` and S256 challenge. Keep the verifier on the server. |
 | `exchange` | Validate the returned query against the expected provider state. Redeem the code server-side with the same callback URI and verifier. Return a normalized grant. |
 | `refresh` | Renew the grant using the previous provider refresh token. Return the complete grant, even when the provider omits a new refresh token. |
 
@@ -77,7 +113,7 @@ of logs.
 | Temporary provider failure during refresh | Throw an error other than `Relink`. The broker releases its refresh lock, retains the encrypted grant and reports temporary unavailability. |
 | Device API returns HTTP 401 or 403 | The reader throws `InvalidGrant`. Preview offers retry or cancellation. Discovery reports `INVALID_AUTHORIZATION_CREDENTIAL`. The read alone leaves the stored link in place. |
 
-## What is running
+## Deployment status
 
 | Flow | Entry point | Status |
 | --- | --- | --- |
@@ -86,7 +122,9 @@ of logs.
 
 The [development stack](../scripts/dev-stack.mjs) packages the private entry point
 and uses a different secret format. A private invitation cannot create a first
-authorization. The hosted flow needs neither an invitation nor a desktop helper.
+authorization. Keep staging isolated from that deployment. Use the staging
+origin consistently for Alexa, the provider callback and the Lambda secret.
+Changing the example below does not change the live site's routing.
 
 ## First-time sign-in with a registered provider
 
@@ -95,8 +133,10 @@ authorization. The hosted flow needs neither an invitation nor a desktop helper.
 | Route | Caller and purpose |
 | --- | --- |
 | `GET /oauth/authorize` | Configure this authorization URL in Alexa. The request must include the Alexa client ID, exact allowlisted redirect URI, state, `response_type=code`, `scope=devices` and S256 PKCE challenge. |
+| `POST /oauth/authorize` | The hosted page submits its opaque state and the current notice version. The service validates them once and returns a 303 redirect to the provider. |
 | `GET /oauth/callback` | Register `<alexa.origin>/oauth/callback` with the provider. The same browser returns with the provider state and either a code or an error. |
-| `GET /oauth/consent` and `POST /oauth/consent` | Internal hosted review page and form submissions. These routes need no client registration. |
+| `GET /oauth/consent` | Read the authorized account's devices and render the preview or retry page. |
+| `POST /oauth/consent` | Confirm the latest successful preview or cancel the pending link. |
 | Alexa return URI | Store the exact Alexa-provided URLs in `alexa.redirects`. The service returns Alexa's original state and a new broker code or an error. |
 | `POST /oauth/token` | Configure this token URL in Alexa. The client exchanges a broker code or renews its own grant using HTTP Basic authentication and a form-encoded body. |
 | `POST /oauth/revoke` | An authenticated client submits a broker access or refresh token in the `token` form field to invalidate the local link. This route uses the same HTTP Basic authentication. |
@@ -111,7 +151,7 @@ private configuration.
 ```json
 {
   "alexa": {
-    "origin": "https://link.example",
+    "origin": "https://velux.t-h.cc",
     "brand": "VELUX Verbindungstest",
     "clientId": "",
     "clientSecret": "",
@@ -141,31 +181,46 @@ private configuration.
 
 ### Browser and server responsibilities
 
-1. **Start in Alexa.** The linking service validates the request. It generates
-   a separate state and verifier for the provider and binds the ten-minute
-   session to the secure, HTTP-only `__Host-link` cookie.
-2. **Sign in with the provider.** The callback checks the cookie, state and
-   deadline and rejects duplicate fields. It consumes the flow before exchange.
-   On success the service encrypts the provider grant and Alexa return details
-   separately and redirects the browser to a fresh review URL with HTTP 303.
-3. **Acknowledge the device read.** The [German form](../src/pairing-page.ts)
-   starts with an unchecked notice linking to
+1. **Start in Alexa.** The linking service validates the request. Alexa and
+   the device provider use distinct OAuth registrations, tokens, state values
+   and PKCE challenges. The service binds the ten-minute flow to the secure,
+   HTTP-only `__Host-link` cookie and encrypts the pending authorization URL.
+2. **Accept or cancel.** The [German setup form](../src/pairing-page.ts)
+   starts with an unchecked acknowledgment and a link to
    [section 13.2 of the Austrian VELUX ACTIVE terms](https://www.velux.at/rechtliche-informationen/active-nutzungsbedingungen).
-   **Geräte anzeigen** submits the current [notice version](../src/forms.ts).
-   The server checks the browser cookie and exact origin before reading devices.
-   The review expires at the original session deadline or 60 seconds before
-   provider access expires, whichever comes first.
-4. **Review and confirm.** A preview with at least one gateway shows **Konto
-   verknüpfen** above the list. The session stores the notice version and a hash
-   of the confirmation value. Device names stay out of storage. Each new preview
-   replaces the previous confirmation. A failed or gateway-free read allows
-   retry or cancellation. Cancellation deletes the pending session and returns
-   `access_denied` to Alexa, even if the user never checked the box.
-5. **Return to Alexa.** Confirmation consumes the pending session and creates
+   **Weiter zu VELUX** requires the current notice. The server validates the
+   origin, browser cookie, state and exact form fields. It replaces the pending
+   URL with the accepted notice version before redirecting. A replay or a
+   successful callback without acceptance fails. **Abbrechen** works without
+   accepting and returns `access_denied` to Alexa.
+3. **Sign in with the provider.** The callback verifies the state, cookie,
+   deadline and accepted notice. It consumes the flow before exchanging the
+   code. On success it redirects to a new review URL. The review expires at
+   the original deadline or 60 seconds before provider access expires,
+   whichever comes first.
+4. **Review and confirm.** The preview loads automatically. The user can retry
+   a failed or gateway-free read without signing in again while the session
+   is valid. Each preview replaces the previous confirmation value. Only a
+   successful preview with a gateway offers **Konto verknüpfen**. Cancellation
+   deletes the pending session. The service stores no device names.
+5. **Return to Alexa.** Confirmation consumes the pending review and issues
    a single-use broker code in one transaction. Alexa has 120 seconds to submit
    `grant_type=authorization_code`, `code`, `redirect_uri` and `code_verifier`.
    Successful redemption creates the persistent link. Alexa receives a
    one-hour broker bearer token and a separate broker refresh token.
+
+## Where the provider tokens live
+
+The standard Lambda uses [DynamoDB and KMS](../src/aws.ts). Both provider
+tokens and their expiry travel together in one encrypted grant. The browser
+and Alexa receive none of those fields.
+
+| Stage | DynamoDB record | What happens |
+| --- | --- | --- |
+| Provider exchange | `consent` | The grant and Alexa return details are encrypted separately. The record holds the notice version and, after a successful preview, the confirmation hash. |
+| User confirmation | `code` | The broker seals the grant for the new link ID. The code expires after 120 seconds if Alexa never redeems it. |
+| Alexa redemption | `link` | A transaction consumes the code and stores the sealed grant. Separate `access` and `refresh` rows keyed by hashes of the Alexa tokens reference the link. |
+| Provider renewal | `link` | The broker encrypts the renewed grant and replaces the previous ciphertext. The next invocation can load the new access token, effective refresh token and expiry from the same link. |
 
 ## Where authentication ends and device retrieval begins
 
@@ -201,11 +256,14 @@ npm run test:browser
 
 - [Broker and OAuth tests](../test/auth.test.ts) cover single-use codes,
   refresh with and without rotation, concurrency, outages and revocation.
+  A fresh broker reads the original encrypted grant and two rotations using
+  the same store and test encryption key.
 - [Hosted linking tests](../test/hosted.test.ts) exercise preview, cancellation,
   confirmation and discovery against memory and DynamoDB Local.
   [Directory tests](../test/velux-directory.test.ts) compare both readers.
 - [Mobile browser tests](../test/phone.ts) use Chrome or `CHROME_BIN` and stop
-  at the Alexa redirect. Local screenshots go to `.local/hosted-flow/`.
+  at the Alexa redirect. The hosted previews are
+  `.local/hosted-flow/1-acceptance.png` and `.local/hosted-flow/2-devices.png`.
 
 The separate [staging check](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/3)
 will verify that the first-time grant can read the expected homes before and

@@ -123,34 +123,39 @@ ${actions(state, "review", "Erneut versuchen")}`}
 ${count ? `<h2>Deine VELUX Geräte</h2><ul>${devices.map(deviceRow).join("")}</ul>` : ""}`, hosted?.brand);
 }
 
-export function signInPage(brand: string, url: string, cancel: string) {
-  return page(`<h1>Dein Konto mit Alexa verbinden</h1>
-<p>Du meldest dich direkt bei VELUX an. Danach kannst du deine Geräte prüfen und entscheiden, ob Alexa deine Gateways erkennen darf.</p>
-<p>Dieser unabhängige Skill speichert die Zugriffstokens verschlüsselt. Die Gerätesteuerung ist deaktiviert.</p>
-<a class="primary" href="${escape(url)}">Bei VELUX anmelden${icon("arrow")}</a>
-<a href="${escape(cancel)}">Abbrechen</a>`, brand);
+export function signInPage(brand: string, state: string, cancel: string) {
+  return page(`<h1>VELUX mit Alexa verbinden</h1>
+<p>Du meldest dich direkt bei VELUX an. Danach siehst du deine Geräte und entscheidest, ob du dein Konto mit Alexa verknüpfen möchtest.</p>
+<form action="/oauth/authorize" method="post">
+<input type="hidden" name="state" value="${escape(state)}">
+${notice}
+<button class="primary" type="submit">Weiter zu VELUX${icon("arrow")}</button>
+</form>
+<a href="${escape(cancel)}">Abbrechen</a>
+<small>Der Skill speichert Zugriffstokens verschlüsselt. Die Gerätesteuerung ist deaktiviert.</small>`, brand);
 }
 
 function consentActions(state: string, proof?: string) {
   const hidden = `<input type="hidden" name="state" value="${escape(state)}">`;
-  return `<form method="post" action="/oauth/consent">
+  const primary = proof ? `<form method="post" action="/oauth/consent">
 ${hidden}
-${proof ? `<input type="hidden" name="proof" value="${escape(proof)}">` : notice}
-<button class="primary" type="submit" name="action" value="${proof ? "confirm" : "preview"}">${proof ? "Konto verknüpfen" : "Geräte anzeigen"}${icon("arrow")}</button>
-</form>
+<input type="hidden" name="proof" value="${escape(proof)}">
+<button class="primary" type="submit" name="action" value="confirm">Konto verknüpfen${icon("arrow")}</button>
+</form>` : `<a class="primary" href="/oauth/consent?state=${encodeURIComponent(state)}">Erneut versuchen${icon("arrow")}</a>`;
+  return `${primary}
 <form method="post" action="/oauth/consent">
 ${hidden}
 <button class="secondary" type="submit" name="action" value="cancel">Abbrechen</button>
 </form>`;
 }
 
-export function noticePage(brand: string, state: string, error?: "empty" | "unavailable") {
+export function retryPage(brand: string, state: string, error: "empty" | "unavailable") {
   const message = error === "empty"
     ? "Kein Gateway gefunden. Prüfe, ob in deinem VELUX Konto ein Gateway eingerichtet ist."
     : "Die Geräteliste konnte nicht geladen werden. Versuche es erneut oder brich die Verknüpfung ab.";
   return page(`<div class="status">${icon("check")}Bei VELUX angemeldet</div>
 <h1>Deine Geräte prüfen</h1>
-<p>Dein Konto ist noch nicht mit Alexa verknüpft. Erst im nächsten Schritt bestätigst du die Verknüpfung.</p>
-${error ? `<aside role="alert">${message}</aside>` : ""}
+<aside role="alert">${message}</aside>
+<p>Dein Konto ist noch nicht mit Alexa verknüpft.</p>
 ${consentActions(state)}`, brand);
 }

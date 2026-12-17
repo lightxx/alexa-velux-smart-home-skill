@@ -85,7 +85,7 @@ test("mobile form keeps its origin and shows the consent action before a long de
   assert.equal(result.searchParams.get("state"), params.get("state"));
   assert(result.searchParams.has("code"));
 });
-test("first-time mobile sign-in goes to the provider, requires the checkbox and confirms above the list", async t => {
+test("Alexa setup requires the checkbox before sign-in and confirms above the device list", async t => {
   const { broker, provider, params, stats } = fixture(new MemoryStore());
   const alexa = { ...config.alexa, brand: "VELUX Verbindungstest" };
   let reads = 0;
@@ -114,7 +114,7 @@ test("first-time mobile sign-in goes to the provider, requires the checkbox and 
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   page.setDefaultTimeout(5000);
   const posts: string[] = [];
-  let reviewURL = "", destination = "";
+  let providerURL = "", reviewURL = "", destination = "";
   await page.route("**/*", async route => {
     const req = route.request();
     const url = new URL(req.url());
@@ -135,6 +135,7 @@ test("first-time mobile sign-in goes to the provider, requires the checkbox and 
       // Follow the internal hop explicitly and stop before sending anything to Alexa.
       const target = result.headers.get("location")!;
       if (target.startsWith("/oauth/consent?")) reviewURL = origin + target;
+      else if (new URL(target).origin === config.provider.issuer) providerURL = target;
       else destination = target;
       return route.fulfill({ contentType: "text/plain", body: "Redirect" });
     }
@@ -146,26 +147,31 @@ test("first-time mobile sign-in goes to the provider, requires the checkbox and 
   };
 
   await page.goto(origin + "/oauth/authorize?" + params);
-  assert.equal(await page.locator("input").count(), 0);
-  await capture("1-sign-in");
-  await page.getByRole("link", { name: "Bei VELUX anmelden" }).click();
+  assert.equal(await page.locator('input:not([type="hidden"]):not([type="checkbox"])').count(), 0);
+  const notice = page.getByRole("checkbox", { name: /VELUX-Nutzungsbedingungen/ });
+  assert.equal(await notice.isChecked(), false);
+  await capture("1-acceptance");
+  const submit = page.getByRole("button", { name: "Weiter zu VELUX" });
+  await submit.click();
+  assert(await notice.evaluate(el => el.matches(":invalid")));
+  assert.deepEqual(posts, []);
+  assert.equal(providerURL, "");
+  await notice.check();
+  await submit.click();
+  await page.getByText("Redirect").waitFor();
+  assert.deepEqual(posts, [origin]);
+  assert.equal(new URL(providerURL).origin, config.provider.issuer);
+  await page.goto(providerURL);
   await page.getByText("Simulate approval").click();
   await page.getByText("Redirect").waitFor();
   assert(reviewURL && !reviewURL.includes("vendor-code"));
-  await page.goto(reviewURL);
-  const notice = page.getByRole("checkbox");
-  assert.equal(await notice.isChecked(), false);
-  await capture("2-notice");
-  const preview = page.getByRole("button", { name: "Geräte anzeigen" });
-  await preview.click();
   assert.equal(reads, 0);
-  assert.deepEqual(posts, []);
-  await notice.check();
-  await preview.click();
+  await page.goto(reviewURL);
+  assert.equal(await page.getByRole("checkbox").count(), 0);
   await page.getByRole("heading", { name: "5 Geräte gefunden" }).waitFor();
   assert.equal(reads, 1);
   assert.equal(await page.getByRole("listitem").count(), 5);
-  await capture("3-devices");
+  await capture("2-devices");
   await page.setViewportSize({ width: 320, height: 480 });
   const confirm = page.getByRole("button", { name: "Konto verknüpfen" });
   const box = await confirm.boundingBox();
