@@ -1,39 +1,48 @@
 # Alexa Smart Home skill for VELUX ACTIVE
 
-The goal is to let Alexa discover VELUX ACTIVE devices, report their status, and control them by voice.
-The TypeScript service currently handles **account linking**. It runs in local tests.
-There is no deployed skill to enable yet.
+This TypeScript skill links a VELUX ACTIVE account to Alexa and supports **read-only gateway
+discovery**. The setup page can show windows, shutters, blinds, and sensors. Alexa receives
+only gateways as hubs. Individual device status and voice control are still pending.
 
-## How account linking works
+The [private development skill](src/development.ts) is deployed. It uses a single-use invitation
+to reconnect an already authorized account. A live test verified device retrieval for that
+account. First-time sign-in through the provider still needs live verification.
 
-The service acts as a broker between Alexa and the VELUX account provider. It keeps two
-OAuth grants separate so Alexa can call the skill without receiving the provider's tokens.
-**The public skill never asks for your VELUX password.**
+## How first-time account linking works
 
-1. **Start in Alexa.** Alexa opens `GET /oauth/authorize` in a browser. The service checks the
-   client and return URL, then shows a page where you can continue to the provider or cancel.
-2. **Sign in with the provider.** The provider sends the browser back to `GET /oauth/callback`.
-   The service checks that the same browser started the flow, exchanges the provider's code for
-   tokens, and redirects to Alexa with a new, single-use code.
-3. **Issue Alexa's tokens.** Alexa redeems its code at `POST /oauth/token` for a one-hour access
-   token and a refresh token. Each exchange uses its own PKCE challenge to bind the code to
-   the client that requested it.
-4. **Call the provider.** The skill can pass Alexa's access token to `Broker.withAccess`.
-   The broker validates it and supplies the provider token to the function making the API call.
-   If the provider token has a minute or less left, the broker refreshes it first.
-5. **Unlink.** `POST /oauth/revoke` deletes the link, invalidating all Alexa tokens tied to it.
+The [standard Lambda](src/lambda.ts) implements the intended public flow. It needs no invitation
+or desktop helper. **Only the provider asks for your VELUX password.**
 
-Follow the flow in the [HTTP routes](src/http.ts), [provider client](src/provider.ts), and
-[token broker](src/broker.ts). The [Lambda entry point](src/lambda.ts) reads configuration from
-AWS Secrets Manager. The [AWS adapters](src/aws.ts) use DynamoDB for link records and KMS to
-encrypt browser session data and provider tokens.
+1. **Allow the device lookup.** Alexa opens the German setup page at `GET /oauth/authorize`.
+   Check the box to allow the skill to read your device list, then select **Weiter zu VELUX**.
+   You can also cancel before sign-in.
+2. **Sign in with the provider.** The provider returns your browser to `GET /oauth/callback`.
+   The service checks the browser session and exchanges the authorization code for provider tokens.
+3. **Review your devices.** The [review page](src/consent.ts) automatically loads the device list.
+   If the lookup fails or finds no gateway, you can retry or cancel. A successful preview with
+   a gateway lets you select **Konto verknüpfen** to confirm the link.
+4. **Return to Alexa.** Alexa redeems a single-use code at `POST /oauth/token` to complete the
+   link and receive a one-hour access token and a separate refresh token. The two OAuth exchanges
+   use separate PKCE challenges. The provider tokens stay on the server.
+
+## What happens after linking
+
+When Alexa requests [discovery](src/discovery.ts), the [token broker](src/broker.ts) validates
+Alexa's access token. The same [inventory reader](src/inventory.ts) used for the preview calls
+`POST /api/homesdata` with the provider token. The broker refreshes that token first if it has
+a minute or less left. Alexa can renew its own access token independently.
+
+`POST /oauth/revoke` removes the link and invalidates its Alexa tokens. The provider's
+authorization remains in place. See the [authentication guide](docs/authentication-interface.md)
+for the provider contract, AWS Secrets Manager configuration, and how the service stores
+KMS-encrypted grants in DynamoDB.
 
 ## What has been verified
 
-**Automated tests** passed with both in-memory storage and DynamoDB Local.
-The [account-linking suite](test/auth.test.ts) simulates Alexa and the provider, including
-browser redirects. It checks code reuse, expiration, concurrent refresh with and without
-token rotation, and unlinking.
+**Automated tests** simulate Alexa and the provider. The [hosted flow tests](test/hosted.test.ts)
+cover consent, preview, cancellation, and gateway discovery. The [broker tests](test/auth.test.ts)
+check that concurrent requests share a refresh and that a fresh broker can read rotated tokens
+from encrypted storage.
 
 **Live provider check on December 17, 2026.** A test account signed in through the community
 Python client on macOS. The provider issued a bearer token valid for 10,800 seconds. Two
@@ -42,9 +51,8 @@ requests, the test advanced only the in-memory TypeScript broker's clock to trig
 early refresh. The refresh token stayed the same in this run. Unlinking blocked further
 access through the local broker.
 
-**What's next.** Production OAuth approval, a live test of the provider-hosted sign-in page,
-AWS deployment, and testing with Alexa are still pending. Alexa device discovery, status
-reporting, and control remain to be implemented. No physical device commands have been sent.
+**Still pending.** Verify first-time sign-in and renewal with the registered provider client,
+then test device access and unlinking in the Alexa app using that authorization.
 
 ## Run the tests
 
@@ -56,7 +64,14 @@ npm ci --ignore-scripts
 npm run verify
 ```
 
-For a single pass, run `npm test` for in-memory storage or `npm run test:dynamo` for DynamoDB Local.
+`npm run verify` runs the suite in memory (`npm test`) and against DynamoDB Local
+(`npm run test:dynamo`). For the separate [mobile browser tests](test/phone.ts), install
+Chrome or set `CHROME_BIN` to a compatible browser executable. The tests use simulated
+accounts and stop at the Alexa redirect.
+
+```sh
+npm run test:browser
+```
 
 ### Optional live check on macOS
 
