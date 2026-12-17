@@ -2,7 +2,6 @@ import { InvalidGrant } from "./broker.js";
 
 type Module = { type: string; id: string; name?: string; velux_type?: string; room_id?: string };
 type Room = { id: string; name?: string; module_ids?: string[] };
-type Home = { name?: string; modules?: Module[]; rooms?: Room[] };
 
 export type Device = {
   name: string;
@@ -11,6 +10,10 @@ export type Device = {
   kind: "Gateway" | "Raumklimasensor" | "Abwesenheitsschalter" | "Dachfenster" |
     "Rollladen" | "Rollo" | "Markise" | "Antrieb" | "VELUX Gerät";
 };
+
+export type DirectoryEntry = Omit<Device, "kind"> & (
+  { kind: "Gateway"; gatewayId: string } | { kind: Exclude<Device["kind"], "Gateway"> }
+);
 
 function kind(module: Module): Device["kind"] {
   switch (module.type) {
@@ -36,28 +39,76 @@ function label(value: unknown, id?: string) {
   return Array.from(name).slice(0, 100).join("");
 }
 
-// Keep raw IDs separate from the display model. Never send the homesdata payload to a browser.
-export async function inventory(access: string, transport: typeof fetch = fetch) {
+export async function readHomesData(access: string, transport: typeof fetch = fetch): Promise<unknown> {
+  if (!access.trim() || /\s/.test(access)) throw new InvalidGrant();
   const reply = await transport("https://api.netatmo.com/api/homesdata", {
     method: "POST", headers: { authorization: "Bearer " + access },
     redirect: "error", signal: AbortSignal.timeout(4000),
   });
-  if (reply.status === 401) throw new InvalidGrant();
-  if (!reply.ok) throw new Error();
-  const data = await reply.json() as { error?: unknown; body?: { homes?: Home[]; errors?: unknown[] } };
-  if (data.error || data.body?.errors?.length || !Array.isArray(data.body?.homes)) throw new Error();
-  const gatewayIds: string[] = [], devices: Device[] = [];
+  if (reply.status === 401 || reply.status === 403) throw new InvalidGrant();
+  if (!reply.ok) throw new Error("Inventory unavailable");
+  return reply.json();
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function validRoom(value: unknown): value is Room {
+  return record(value) && typeof value.id === "string" &&
+    (value.module_ids === undefined || (Array.isArray(value.module_ids) &&
+      value.module_ids.every(id => typeof id === "string")));
+}
+
+function validModule(value: unknown): value is Module {
+  return record(value) && typeof value.id === "string" && !!value.id.trim() &&
+    typeof value.type === "string" && !!value.type;
+}
+
+// Both the private test and hosted sign-in use the same homesdata response.
+export function parseHomesData(payload: unknown): DirectoryEntry[] {
+  if (!record(payload) || payload.error || !record(payload.body) || payload.body.error ||
+      !Array.isArray(payload.body.homes)) throw new Error("Invalid inventory");
+  const { homes, errors } = payload.body;
+  if (errors !== undefined && (!Array.isArray(errors) || errors.length)) throw new Error("Partial inventory");
+  const entries: DirectoryEntry[] = [];
   const seen = new Set<string>();
-  for (const [i, home] of data.body.homes.entries()) {
-    const homeName = data.body.homes.length > 1 ? label(home.name) || "Zuhause " + (i + 1) : "";
-    for (const m of home.modules ?? []) {
-      if (typeof m?.id !== "string" || !m.id || !/^NX[A-Z]$/.test(m.type) || seen.has(m.id)) continue;
+  for (const [i, home] of homes.entries()) {
+    if (!record(home)) throw new Error("Invalid home");
+    const modules = home.modules === undefined ? [] : home.modules;
+    const rooms = home.rooms === undefined ? [] : home.rooms;
+    if (!Array.isArray(modules) || !modules.every(validModule) ||
+        !Array.isArray(rooms) || !rooms.every(validRoom)) throw new Error("Invalid inventory");
+    const homeName = homes.length > 1 ? label(home.name) || "Zuhause " + (i + 1) : "";
+    for (const m of modules) {
+      if (!/^NX[A-Z]$/.test(m.type) || seen.has(m.id)) continue;
       seen.add(m.id);
-      if (m.type === "NXG") gatewayIds.push(m.id);
-      const room = home.rooms?.find(r => m.room_id && r.id === m.room_id) ??
-        home.rooms?.find(r => r.module_ids?.includes(m.id));
-      devices.push({ name: label(m.name, m.id), kind: kind(m), home: homeName, room: label(room?.name, room?.id) });
+      const room = rooms.find(r => m.room_id && r.id === m.room_id) ??
+        rooms.find(r => r.module_ids?.includes(m.id));
+      const display = { name: label(m.name, m.id), home: homeName, room: label(room?.name, room?.id) };
+      const type = kind(m);
+      entries.push(type === "Gateway" ? { ...display, kind: type, gatewayId: m.id } : { ...display, kind: type });
     }
   }
-  return { gatewayIds, devices };
+  return entries;
+}
+
+// Keep raw IDs separate from the display model. Never send provider objects to the browser.
+export function projectInventory(entries: readonly DirectoryEntry[]) {
+  const ids = new Set<string>();
+  for (const entry of entries) {
+    if (entry.kind === "Gateway") {
+      const id = entry.gatewayId;
+      if (typeof id !== "string" || !id.trim() || ids.has(id)) throw new Error("Invalid gateway");
+      ids.add(id);
+    }
+  }
+  const display = (value: string) => ids.has(value.trim()) ? "" : label(value);
+  const devices: Device[] = entries.map(({ name, kind, room, home }) =>
+    ({ name: display(name), kind, room: display(room), home: display(home) }));
+  return { devices, gatewayIds: [...ids] };
+}
+
+export async function inventory(access: string, transport: typeof fetch = fetch) {
+  return projectInventory(parseHomesData(await readHomesData(access, transport)));
 }

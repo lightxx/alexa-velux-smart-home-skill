@@ -7,13 +7,13 @@ import { DynamoStore, KmsVault } from "./aws.js";
 import { Broker } from "./broker.js";
 import { HostedConsent } from "./consent.js";
 import { discover, discoveryError, gatewayEndpoints, type Directive } from "./discovery.js";
-import type { AlexaConfig } from "./http.js";
+import type { AlexaConfig, LinkProvider } from "./http.js";
 import { service, required } from "./service.js";
 import { createVeluxDirectory, readDirectory, type DeviceDirectory } from "./velux-directory.js";
 import { Provider } from "./provider.js";
 import { nowSeconds } from "./store.js";
 
-export function hostedService(config: { alexa: AlexaConfig }, broker: Broker, provider: Provider,
+export function hostedService(config: { alexa: AlexaConfig }, broker: Broker, provider: LinkProvider,
                               directory: DeviceDirectory = createVeluxDirectory()) {
   const consent = new HostedConsent(config.alexa, broker, directory);
   return {
@@ -32,13 +32,12 @@ let cached: { handler: ReturnType<typeof hostedService>; until: number } | undef
 
 async function configured() {
   if (cached && cached.until > nowSeconds()) return cached.handler;
-  const directory = createVeluxDirectory();
   const { SecretString } = await secrets.send(new GetSecretValueCommand({ SecretId: required("LINKING_SECRET_ARN") }));
   const config = JSON.parse(SecretString!);
   const provider = new Provider(config.provider, nowSeconds);
   const broker = new Broker(new DynamoStore(ddb, required("LINKING_TABLE")),
     new KmsVault(kms, required("LINKING_KEY_ARN"), required("STAGE")), provider, nowSeconds);
-  cached = { handler: hostedService(config, broker, provider, directory), until: nowSeconds() + 300 };
+  cached = { handler: hostedService(config, broker, provider), until: nowSeconds() + 300 };
   return cached.handler;
 }
 

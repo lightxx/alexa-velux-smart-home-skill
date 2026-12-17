@@ -4,14 +4,14 @@ import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { DEVICE_NOTICE } from "../src/forms.js";
 import { handler, hostedService } from "../src/lambda.js";
 import { hash, random } from "../src/store.js";
-import { type DirectoryEntry } from "../src/velux-directory.js";
+import { createVeluxDirectory } from "../src/velux-directory.js";
 import { basic, config, fixture, origin, redirect, testStore } from "./fixture.js";
 
 const { store, close } = await testStore();
 after(close);
 
-const gateway = { kind: "Gateway", name: "Bridge", room: "", home: "", gatewayId: "private-hub-id" } as const;
-const window = { kind: "Dachfenster", name: "<Fenster>", room: "Süd & West", home: "" } as const;
+const gateway = { type: "NXG", name: "Bridge", id: "private-hub-id" };
+const window = { type: "NXO", velux_type: "window", name: "<Fenster>", room_id: "room-id", id: "private-window-id" };
 const consent = "/oauth/consent";
 const preview = { action: "preview", notice: DEVICE_NOTICE };
 const cancel = { action: "cancel" };
@@ -25,11 +25,16 @@ async function start() {
   const verifier = random();
   params.set("code_challenge", hash(verifier));
   const reads: string[] = [];
-  let read = async (): Promise<DirectoryEntry[]> => [gateway, window];
-  const routes = hostedService(config, broker, provider, async access => {
-    reads.push(access);
-    return read();
+  let read = async () => [gateway, window];
+  const directory = createVeluxDirectory(async (url, options) => {
+    assert.equal(url, "https://api.netatmo.com/api/homesdata");
+    const authorization = new Headers(options?.headers).get("authorization");
+    assert.equal(authorization, "Bearer " + stats.access);
+    reads.push(stats.access);
+    const modules = await read();
+    return Response.json({ body: { homes: [{ modules, rooms: [{ id: "room-id", name: "Süd & West" }] }] } });
   });
+  const routes = hostedService(config, broker, provider, directory);
 
   async function send(path: string, cookie = "", body?: URLSearchParams, headers: Record<string, string> = {}) {
     const url = new URL(path, origin);
@@ -84,7 +89,10 @@ async function pending() {
   return { ...app, key, get, post, review, record: () => store.read("consent", hash(key)) };
 }
 
-test("unconfigured Lambda stops before sign-in and returns a generic discovery error", async () => {
+test("unconfigured Lambda stops before sign-in and returns a generic discovery error", async t => {
+  const previous = process.env.LINKING_SECRET_ARN;
+  delete process.env.LINKING_SECRET_ARN;
+  t.after(() => { if (previous !== undefined) process.env.LINKING_SECRET_ARN = previous; });
   const data = await handler({ directive: directive("private-bearer") });
   assert.equal(data.event.header.name, "ErrorResponse");
   assert.doesNotMatch(JSON.stringify(data), /private-bearer|VELUX directory/);
@@ -110,7 +118,7 @@ test("hosted login holds an encrypted grant until review, then discovers only op
   assert.match(page.body, /2 Geräte gefunden/);
   assert.match(page.body, /&lt;Fenster&gt;/);
   assert.match(page.body, /Süd &amp; West/);
-  assert.doesNotMatch(page.body, /private-hub-id|<Fenster>|vendor-code/);
+  assert.doesNotMatch(page.body, /private-hub-id|private-window-id|room-id|<Fenster>|vendor-code/);
   assert(page.body.indexOf("Konto verknüpfen") < page.body.indexOf("<ul>"));
   assert.deepEqual(app.reads, [app.stats.access]);
   const row = await app.record();
@@ -118,7 +126,7 @@ test("hosted login holds an encrypted grant until review, then discovers only op
   assert.equal(row?.data.proofHash, hash(confirm.proof));
   for (const secret of [app.stats.access, app.stats.refreshValue, app.params.get("state")!, app.cookie])
     assert(!(JSON.stringify(row) + page.body + notice.body).includes(secret));
-  for (const value of ["Fenster", gateway.gatewayId, app.key, confirm.proof])
+  for (const value of ["Fenster", gateway.id, app.key, confirm.proof])
     assert(!JSON.stringify(row).includes(value));
 
   const replies = await Promise.all([app.post(confirm), app.post(confirm)]);

@@ -15,18 +15,19 @@ HTTPS. The linking service has no endpoint for submitting a VELUX password.
 | Path | Entry point | What it can do |
 | --- | --- | --- |
 | Private German development skill | [Development Lambda](../src/development.ts) | Reconnect a previously authorized test account, review devices and let Alexa discover gateways. A single-use test code cannot create a first authorization. |
-| Provider-hosted sign-in | [Standard Lambda](../src/lambda.ts) | Test the German sign-in, device review, account linking and gateway discovery with a simulated provider. The live adapter is disabled pending a registered client and a supported device API. |
+| Provider-hosted sign-in | [Standard Lambda](../src/lambda.ts) | Use the same read-only inventory for preview and discovery. First-time sign-in still needs provider authentication and a live check of the resulting grant. |
 
 The [development stack](../scripts/dev-stack.mjs) packages the private entry point.
 It remains separate from the first-time flow. Both use the same German device
 list and [gateway discovery](../src/discovery.ts). Alexa receives a per-link
 identifier for each gateway. Device control is disabled.
 
-The standard Lambda calls `createVeluxDirectory()` before it requests configuration
-or starts a sign-in. The current [adapter shells](../src/velux-directory.ts)
-throw `DirectoryNotConfigured`. The Lambda returns HTTP 503 or an Alexa error
-until an approved implementation is available. Tests inject a synthetic directory
-into `hostedService` and exercise the real linking routes.
+The standard Lambda installs the [read-only directory](../src/velux-directory.ts)
+by default. It shares the [homesdata request and parser](../src/inventory.ts)
+with private pairing. A provider access token with permission to read the
+account's homes is the only input to device retrieval. The service never sends
+the Alexa access token or provider refresh token to the device API.
+Missing sign-in configuration still produces HTTP 503 or an Alexa error.
 
 ## First-time sign-in with a registered provider
 
@@ -169,29 +170,30 @@ Both keep the acknowledgment only for the short-lived session.
 confirmation above the device list. Canceling a private relink leaves the original
 link intact. In both flows the user can cancel without checking the box.
 
-## Remaining work for the maintainer
+## Where authentication ends and device retrieval begins
 
-1. [Confirm provider access and register a client](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/1).
-   Confirm the callback, scopes and token behavior before implementing the API.
-2. [Implement the read-only directory](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/2).
-   The [TypeScript shells](../src/velux-directory.ts) and [contract tests](../test/velux-directory.test.ts)
-   split transport from parsing. Replace each rejection test with synthetic
-   success and failure cases as the corresponding operation becomes available.
-3. [Run the staging acceptance test](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/3).
-   Use an isolated stack and a separate German development skill. Verify
-   cancellation, renewal and revocation as well as a successful first link.
+The remaining provider integration is [authentication](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/1).
+The provider client supplies the grant described above. No device API code
+belongs in the sign-in or refresh implementation. The [directory integration](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/2)
+is already wired into both the German preview and Alexa discovery.
 
-| Directory operation | Contract |
+| Step | Existing implementation |
 | --- | --- |
-| `veluxAdapter.read(access)` | Use only the registered read-only API. Return the response as `unknown` for validation. Never log the bearer or response. |
-| `veluxAdapter.parse(payload)` | Check the schema, handle partial results and return `DirectoryEntry[]`. Every entry needs a kind and display strings for name, room and home. Gateways also need a stable, unique `gatewayId`. |
-| `createVeluxDirectory()` | Supply `directoryFrom(veluxAdapter)` when the registered API is configured. Keep missing configuration closed. Both preview and discovery call the same directory. |
+| Read | `readHomesData(access)` sends the provider bearer to the fixed HTTPS homesdata endpoint. It rejects redirects and uses a four-second timeout. |
+| Parse | `parseHomesData(payload)` validates the response, filters VELUX modules, removes duplicate IDs and maps rooms and device types. |
+| Display | `projectInventory(entries)` separates gateway IDs from the labels shown in the browser. |
+| Discover | `Broker.withAccess` supplies the current provider token after renewal if needed. Alexa receives only opaque gateway endpoints. |
 
 An empty result means the read succeeded with no devices. A missing gateway
-prevents confirmation. Throw `InvalidGrant` for rejected authorization and a
-generic error for a temporary outage. The browser offers retry or cancellation
-after a failed read. Alexa discovery distinguishes invalid credentials from a
-service failure. Keep the private test client separate from this contract.
+prevents confirmation. The reader treats HTTP 401 and 403 as rejected access.
+Malformed responses, partial results and outages never authorize a link.
+
+The [staging check](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/3)
+will verify that a token obtained through first-time sign-in has access to
+the same homes as the test account and that renewal preserves that access.
+The existing private account proves the reader works for that grant. The
+[automated tests](../test/velux-directory.test.ts) exercise both paths with
+synthetic responses.
 
 ## Verify without a real account
 

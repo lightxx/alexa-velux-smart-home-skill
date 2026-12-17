@@ -5,6 +5,7 @@ import { config, fixture, origin, redirect } from "./fixture.js";
 import { MemoryStore } from "./local.js";
 import { Linking } from "../src/http.js";
 import { HostedConsent } from "../src/consent.js";
+import { createVeluxDirectory } from "../src/velux-directory.js";
 import { DevelopmentPairing } from "../src/pairing.js";
 import { hash, row } from "../src/store.js";
 
@@ -88,17 +89,24 @@ test("first-time mobile sign-in goes to the provider, requires the checkbox and 
   const { broker, provider, params, stats } = fixture(new MemoryStore());
   const alexa = { ...config.alexa, brand: "VELUX Verbindungstest" };
   let reads = 0;
-  const consent = new HostedConsent(alexa, broker, async access => {
-    assert.equal(access, stats.access);
+  const directory = createVeluxDirectory(async (_, options) => {
+    assert.equal(new Headers(options?.headers).get("authorization"), "Bearer " + stats.access);
     reads++;
-    return [
-      { kind: "Gateway", gatewayId: "test-id", name: "Gateway", room: "Flur", home: "" },
-      { kind: "Dachfenster", name: "Fenster links", room: "Wohnzimmer", home: "" },
-      { kind: "Rollladen", name: "Rollladen links", room: "Wohnzimmer", home: "" },
-      { kind: "Raumklimasensor", name: "Sensor", room: "Schlafzimmer", home: "" },
-      { kind: "Rollo", name: "Verdunkelung", room: "Schlafzimmer", home: "" },
+    const rooms = [
+      { id: "hall", name: "Flur", module_ids: ["hub"] },
+      { id: "living", name: "Wohnzimmer", module_ids: ["window", "shutter"] },
+      { id: "bed", name: "Schlafzimmer", module_ids: ["sensor", "blind"] },
     ];
+    const modules = [
+      { type: "NXG", id: "hub", name: "Gateway" },
+      { type: "NXO", id: "window", velux_type: "window", name: "Fenster links" },
+      { type: "NXO", id: "shutter", velux_type: "shutter", name: "Rollladen links" },
+      { type: "NXS", id: "sensor", name: "Sensor" },
+      { type: "NXO", id: "blind", velux_type: "blind", name: "Verdunkelung" },
+    ];
+    return Response.json({ body: { homes: [{ rooms, modules }] } });
   });
+  const consent = new HostedConsent(alexa, broker, directory);
   const app = new Linking(alexa, broker, provider, consent);
   const browser = await chromium.launch(process.env.CHROME_BIN ?
     { executablePath: process.env.CHROME_BIN } : { channel: "chrome" });
