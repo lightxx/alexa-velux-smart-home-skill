@@ -6,7 +6,8 @@ import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { fixture, testStore, dynamo, config, basic, redirect } from "./fixture.js";
 import { InvalidGrant, TemporarilyUnavailable } from "../src/broker.js";
 import { hash, random, row } from "../src/store.js";
-import { handler, service } from "../src/lambda.js";
+import { handler } from "../src/lambda.js";
+import { service } from "../src/service.js";
 import { MemoryStore } from "./local.js";
 import { DevelopmentPairing } from "../src/pairing.js";
 import { DEVICE_NOTICE, Linking } from "../src/http.js";
@@ -239,6 +240,13 @@ test("reject unregistered redirects, missing state, duplicate fields, unknown cl
   assert.equal((await authorize()).status, 400);
 });
 
+test("the HTTP service refuses missing or mixed account review modes", () => {
+  const { broker, provider, consent, vault } = fixture(store);
+  const pairing = new DevelopmentPairing(store, vault, broker.now);
+  assert.throws(() => service(config, broker, provider), /account review/);
+  assert.throws(() => service(config, broker, pairing, consent), /account review/);
+});
+
 test("provider callback binds browser, separate state and one-use session", async () => {
   const { begin, stats } = fixture(store);
   const { callback, query } = await begin();
@@ -248,7 +256,7 @@ test("provider callback binds browser, separate state and one-use session", asyn
   query.set("state", random());
   assert.equal((await callback()).status, 400);
   query.set("state", old);
-  assert.equal((await callback()).status, 302);
+  assert.equal((await callback()).status, 303);
   assert.equal((await callback()).status, 400);
   assert.equal(stats.login, 1);
 });
@@ -430,8 +438,8 @@ test("Lambda cannot serve an unconfigured endpoint or echo an event on error", a
 });
 
 test("API Gateway v2 carries secure cookies and base64 form bodies, rejects wrong host", async () => {
-  const { broker, provider, params, grant } = fixture(store);
-  const handler = service(config, broker, provider);
+  const { broker, provider, consent, params, grant } = fixture(store);
+  const handler = service(config, broker, provider, consent);
   const event: APIGatewayProxyEventV2 = { version: "2.0", routeKey: "GET /oauth/authorize", isBase64Encoded: false,
     headers: { host: "link.example" }, rawPath: "/oauth/authorize", rawQueryString: params.toString(),
     requestContext: { accountId: "test", apiId: "test", domainName: "link.example", domainPrefix: "link",

@@ -23,6 +23,7 @@ interface Records {
   invite: PriorLink;
   pairing: { prior: PriorLink; reviewed: boolean; notice: string };
   flow: { sealed: string };
+  consent: { flow: string; sealed: string; notice?: string; proofHash?: string };
   code: { redirect: string; challenge: string; link: string; sealed: string; prior?: PriorLink };
   link: { sealed: string; refreshingUntil?: number };
   access: { link: string };
@@ -45,7 +46,7 @@ export interface Store {
   read<K extends Kind>(kind: K, id: string): Promise<Row<K> | undefined>;
   commit(...changes: Change[]): Promise<boolean>;
 }
-export type Purpose = "flow" | "provider";
+export type Purpose = "flow" | "consent" | "provider";
 export interface Vault {
   seal(purpose: Purpose, id: string, value: string): Promise<string>;
   open(purpose: Purpose, id: string, sealed: string): Promise<string>;

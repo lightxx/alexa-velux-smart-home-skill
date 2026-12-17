@@ -1,4 +1,4 @@
-import { DEVICE_NOTICE, escape } from "./http.js";
+import { DEVICE_NOTICE, escape } from "./forms.js";
 import type { Device } from "./inventory.js";
 
 const paths = {
@@ -21,10 +21,10 @@ function icon(key: keyof typeof paths) {
     stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${paths[key]}"/></svg>`;
 }
 
-function page(body: string) {
+function page(body: string, brand = "VELUX Verbindungstest") {
   return `<!doctype html><html lang="de"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VELUX Verbindungstest</title>
+<title>${escape(brand)}</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#f4f7f7;color:#102e39;font:1rem/1.45 system-ui,sans-serif}
@@ -38,6 +38,7 @@ h1{font-size:clamp(1.65rem,7.6vw,2rem);line-height:1.16;letter-spacing:-.035em;m
 p{color:#425963;margin:.65rem 0 1.15rem}
 a{display:block;text-align:center;padding:.75rem;color:#285561;font-weight:600;text-underline-offset:.2rem}
 input[type=text],button{font:inherit;width:100%;border-radius:.7rem;border:1px solid #97adaf;padding:.85rem}
+button.secondary{border:none;background:none;text-decoration:underline;color:#285561;cursor:pointer}
 button.primary{font-weight:650;cursor:pointer;border:none}
 label{font-weight:600;display:block;margin-bottom:.4rem}input[type=text]{font-size:1.13rem;letter-spacing:.08em;margin-bottom:.95rem}
 .notice{display:flex;align-items:flex-start;gap:.72rem;padding:.9rem;border-radius:.75rem;
@@ -58,7 +59,7 @@ li+li{border-top:1px solid #e8eeee}
 .hub{background:#e8f1fb;color:#23578b}
 .sensor,.switch{background:#fcf1dd;color:#895315}
 b{font-weight:620}li small{margin-top:.1rem}
-</style><main><header>${icon("roof")}VELUX Verbindungstest</header>${body}</main></html>`;
+</style><main><header>${icon("roof")}${escape(brand)}</header>${body}</main></html>`;
 }
 
 export function homePage() {
@@ -76,6 +77,12 @@ function actions(state: string, action: "review" | "confirm", label: string) {
 <a href="${callback}&amp;error=access_denied">Abbrechen</a>`;
 }
 
+const notice = `<div class="notice">
+<input id="notice" type="checkbox" name="notice" value="${DEVICE_NOTICE}" required autocomplete="off">
+<div><label for="notice">Ich verstehe, dass dieser unabhängige Test gegen die VELUX-Nutzungsbedingungen verstoßen kann. Ich erlaube dem Skill, meine Geräteliste abzurufen.</label>
+<a href="https://www.velux.at/rechtliche-informationen/active-nutzungsbedingungen" rel="noreferrer">VELUX ACTIVE · Abschnitt 13.2</a></div>
+</div>`;
+
 export function codePage(state: string, invalid = false) {
   return page(`<h1>Testkonto mit Alexa verbinden</h1>
 <p>Der Testcode gilt zehn Minuten. Gib hier niemals dein VELUX-Passwort ein.</p>
@@ -84,11 +91,7 @@ ${invalid ? '<aside role="alert">Der Code ist ungültig, abgelaufen oder bereits
 <input type="hidden" name="state" value="${escape(state)}">
 <label for="invite">Einmaliger Testcode</label>
 <input id="invite" type="text" name="invite" autocomplete="one-time-code" inputmode="numeric" placeholder="16 Ziffern" pattern="[0-9 ]{16,19}" maxlength="19" required>
-<div class="notice">
-<input id="notice" type="checkbox" name="notice" value="${DEVICE_NOTICE}" required autocomplete="off">
-<div><label for="notice">Ich verstehe, dass dieser unabhängige Test gegen die VELUX-Nutzungsbedingungen verstoßen kann. Ich erlaube dem Skill, meine Geräteliste abzurufen.</label>
-<a href="https://www.velux.at/rechtliche-informationen/active-nutzungsbedingungen" rel="noreferrer">VELUX ACTIVE · Abschnitt 13.2</a></div>
-</div>
+${notice}
 <button class="primary" type="submit">Geräte anzeigen${icon("arrow")}</button>
 </form>
 <a href="/oauth/callback?state=${encodeURIComponent(state)}&amp;error=access_denied">Abbrechen</a>
@@ -104,7 +107,7 @@ function deviceRow({ name, kind, home, room }: Device) {
 ${detail ? `<small>${escape(detail)}</small>` : ""}</div></li>`;
 }
 
-export function reviewPage(state: string, devices?: Device[]) {
+export function reviewPage(state: string, devices?: Device[], hosted?: { brand: string; proof: string }) {
   if (!devices) return page(`<h1>Geräte nicht erreichbar</h1>
     <p>Wir konnten die Geräteliste von VELUX gerade nicht laden. Dein Konto ist noch nicht mit Alexa verknüpft.</p>
     ${actions(state, "review", "Erneut versuchen")}`);
@@ -114,8 +117,40 @@ export function reviewPage(state: string, devices?: Device[]) {
   return page(`<div class="status">${icon("check")}Bei VELUX angemeldet</div>
 <h1>${heading}</h1>
 ${hubs ? `<p>Alexa erkennt in diesem Test nur ${scope}. Die Gerätesteuerung ist noch deaktiviert.</p>
-${actions(state, "confirm", "Konto verknüpfen")}` :
+${hosted ? consentActions(state, hosted.proof) : actions(state, "confirm", "Konto verknüpfen")}` :
     `<aside>Für den Test brauchst du ein VELUX Gateway. Prüfe, ob es in diesem Konto eingerichtet ist.</aside>
 ${actions(state, "review", "Erneut versuchen")}`}
-${count ? `<h2>Deine VELUX Geräte</h2><ul>${devices.map(deviceRow).join("")}</ul>` : ""}`);
+${count ? `<h2>Deine VELUX Geräte</h2><ul>${devices.map(deviceRow).join("")}</ul>` : ""}`, hosted?.brand);
+}
+
+export function signInPage(brand: string, url: string, cancel: string) {
+  return page(`<h1>Dein Konto mit Alexa verbinden</h1>
+<p>Du meldest dich direkt bei VELUX an. Danach kannst du deine Geräte prüfen und entscheiden, ob Alexa deine Gateways erkennen darf.</p>
+<p>Dieser unabhängige Skill speichert die Zugriffstokens verschlüsselt. Die Gerätesteuerung ist deaktiviert.</p>
+<a class="primary" href="${escape(url)}">Bei VELUX anmelden${icon("arrow")}</a>
+<a href="${escape(cancel)}">Abbrechen</a>`, brand);
+}
+
+function consentActions(state: string, proof?: string) {
+  const hidden = `<input type="hidden" name="state" value="${escape(state)}">`;
+  return `<form method="post" action="/oauth/consent">
+${hidden}
+${proof ? `<input type="hidden" name="proof" value="${escape(proof)}">` : notice}
+<button class="primary" type="submit" name="action" value="${proof ? "confirm" : "preview"}">${proof ? "Konto verknüpfen" : "Geräte anzeigen"}${icon("arrow")}</button>
+</form>
+<form method="post" action="/oauth/consent">
+${hidden}
+<button class="secondary" type="submit" name="action" value="cancel">Abbrechen</button>
+</form>`;
+}
+
+export function noticePage(brand: string, state: string, error?: "empty" | "unavailable") {
+  const message = error === "empty"
+    ? "Kein Gateway gefunden. Prüfe, ob in deinem VELUX Konto ein Gateway eingerichtet ist."
+    : "Die Geräteliste konnte nicht geladen werden. Versuche es erneut oder brich die Verknüpfung ab.";
+  return page(`<div class="status">${icon("check")}Bei VELUX angemeldet</div>
+<h1>Deine Geräte prüfen</h1>
+<p>Dein Konto ist noch nicht mit Alexa verknüpft. Erst im nächsten Schritt bestätigst du die Verknüpfung.</p>
+${error ? `<aside role="alert">${message}</aside>` : ""}
+${consentActions(state)}`, brand);
 }

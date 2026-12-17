@@ -1,6 +1,6 @@
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, readFile, access } from "node:fs/promises";
+import { mkdir, readFile, access, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -38,7 +38,8 @@ try {
       await sleep(250);
     }
   }
-  const tests = spawn(process.execPath, ["--test", "dist/test/auth.test.js"], {
+  const files = (await readdir("dist/test")).filter(f => f.endsWith(".test.js")).map(f => "dist/test/" + f);
+  const tests = spawn(process.execPath, ["--test", ...files], {
     stdio: "inherit", env: { ...process.env, DYNAMO_TEST_ENDPOINT: endpoint },
   });
   const [status] = await once(tests, "exit");

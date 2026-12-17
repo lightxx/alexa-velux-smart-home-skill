@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { equal, hash, random, row, type Clock, type Kind, type PriorLink, type ProviderTokens, type Store, type Vault } from "./store.js";
+import { equal, hash, random, row, type Clock, type Kind, type PriorLink, type ProviderTokens, type Row, type Store, type Vault } from "./store.js";
 import { Provider, Relink } from "./provider.js";
 
 export const ACCESS_SECONDS = 3600;
@@ -19,14 +19,19 @@ export class Broker {
     return item;
   }
 
-  async issueCode(redirect: string, challenge: string, tokens: ProviderTokens & { prior?: PriorLink }) {
+  async issueCode(redirect: string, challenge: string, tokens: ProviderTokens & { prior?: PriorLink },
+                  pending?: Row<"consent">) {
     const code = random();
     const link = random();
     const { prior, ...pair } = tokens;
     const sealed = await this.vault.seal("provider", link, JSON.stringify(pair));
     const after = row("code", hash(code), this.now() + 120, { link, redirect, challenge, sealed,
       ...(prior && { prior }) });
-    if (!await this.store.commit({ after })) throw new TemporarilyUnavailable();
+    if (pending) {
+      // Exactly one of confirmation and cancellation can consume this review.
+      if (pending.expiresAt <= this.now() || !await this.store.commit({ before: pending }, { after }))
+        throw new InvalidGrant();
+    } else if (!await this.store.commit({ after })) throw new TemporarilyUnavailable();
     return code;
   }
 

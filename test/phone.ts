@@ -4,6 +4,7 @@ import { chromium } from "playwright-core";
 import { config, fixture, origin, redirect } from "./fixture.js";
 import { MemoryStore } from "./local.js";
 import { Linking } from "../src/http.js";
+import { HostedConsent } from "../src/consent.js";
 import { DevelopmentPairing } from "../src/pairing.js";
 import { hash, row } from "../src/store.js";
 
@@ -78,6 +79,92 @@ test("mobile form keeps its origin and shows the consent action before a long de
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   }
   await page.getByRole("link", { name: "Konto verknüpfen" }).click();
+  const result = new URL(destination);
+  assert.equal(result.origin + result.pathname, redirect);
+  assert.equal(result.searchParams.get("state"), params.get("state"));
+  assert(result.searchParams.has("code"));
+});
+test("first-time mobile sign-in goes to the provider, requires the checkbox and confirms above the list", async t => {
+  const { broker, provider, params, stats } = fixture(new MemoryStore());
+  const alexa = { ...config.alexa, brand: "VELUX Verbindungstest" };
+  let reads = 0;
+  const consent = new HostedConsent(alexa, broker, async access => {
+    assert.equal(access, stats.access);
+    reads++;
+    return [
+      { kind: "Gateway", gatewayId: "test-id", name: "Gateway", room: "Flur", home: "" },
+      { kind: "Dachfenster", name: "Fenster links", room: "Wohnzimmer", home: "" },
+      { kind: "Rollladen", name: "Rollladen links", room: "Wohnzimmer", home: "" },
+      { kind: "Raumklimasensor", name: "Sensor", room: "Schlafzimmer", home: "" },
+      { kind: "Rollo", name: "Verdunkelung", room: "Schlafzimmer", home: "" },
+    ];
+  });
+  const app = new Linking(alexa, broker, provider, consent);
+  const browser = await chromium.launch(process.env.CHROME_BIN ?
+    { executablePath: process.env.CHROME_BIN } : { channel: "chrome" });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  page.setDefaultTimeout(5000);
+  const posts: string[] = [];
+  let reviewURL = "", destination = "";
+  await page.route("**/*", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const headers = await req.allHeaders();
+    if (url.origin === config.provider.issuer) {
+      assert(!headers.cookie);
+      stats.challenge = url.searchParams.get("code_challenge")!;
+      const state = url.searchParams.get("state")!;
+      assert.match(state, /^[\w-]{43}$/);
+      return route.fulfill({ contentType: "text/html",
+        body: `<a href="${origin}/oauth/callback?state=${state}&amp;code=vendor-code">Simulate approval</a>` });
+    }
+    if (url.origin !== origin) return route.abort();
+    if (req.method() === "POST") posts.push(headers.origin ?? "missing");
+    const result = await app.handle(new Request(req.url(), { method: req.method(), headers, body: req.postData() }));
+    if (result.status === 303) {
+      // Playwright routing cannot intercept each hop of a redirect chain.
+      // Follow the internal hop explicitly and stop before sending anything to Alexa.
+      const target = result.headers.get("location")!;
+      if (target.startsWith("/oauth/consent?")) reviewURL = origin + target;
+      else destination = target;
+      return route.fulfill({ contentType: "text/plain", body: "Redirect" });
+    }
+    return route.fulfill({ status: result.status, headers: Object.fromEntries(result.headers), body: await result.text() });
+  });
+  const capture = async (name: string) => {
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await page.screenshot({ path: ".local/hosted-flow/" + name + ".png", fullPage: true });
+  };
+
+  await page.goto(origin + "/oauth/authorize?" + params);
+  assert.equal(await page.locator("input").count(), 0);
+  await capture("1-sign-in");
+  await page.getByRole("link", { name: "Bei VELUX anmelden" }).click();
+  await page.getByText("Simulate approval").click();
+  await page.getByText("Redirect").waitFor();
+  assert(reviewURL && !reviewURL.includes("vendor-code"));
+  await page.goto(reviewURL);
+  const notice = page.getByRole("checkbox");
+  assert.equal(await notice.isChecked(), false);
+  await capture("2-notice");
+  const preview = page.getByRole("button", { name: "Geräte anzeigen" });
+  await preview.click();
+  assert.equal(reads, 0);
+  assert.deepEqual(posts, []);
+  await notice.check();
+  await preview.click();
+  await page.getByRole("heading", { name: "5 Geräte gefunden" }).waitFor();
+  assert.equal(reads, 1);
+  assert.equal(await page.getByRole("listitem").count(), 5);
+  await capture("3-devices");
+  await page.setViewportSize({ width: 320, height: 480 });
+  const confirm = page.getByRole("button", { name: "Konto verknüpfen" });
+  const box = await confirm.boundingBox();
+  assert(box && box.y > 0 && box.y + box.height < 480);
+  await confirm.click();
+  await page.getByText("Redirect").waitFor();
+  assert.deepEqual(posts, [origin, origin]);
   const result = new URL(destination);
   assert.equal(result.origin + result.pathname, redirect);
   assert.equal(result.searchParams.get("state"), params.get("state"));

@@ -1,6 +1,6 @@
 // Private test stack entry point. The normal account-linking service does not import it.
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
-import { randomUUID } from "node:crypto";
+import { discover as discoverGateways, gatewayEndpoints, type Directive } from "./discovery.js";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { KMSClient } from "@aws-sdk/client-kms";
@@ -9,8 +9,8 @@ import { SecretsManagerClient, GetSecretValueCommand } from "@aws-sdk/client-sec
 import { DynamoStore, KmsVault } from "./aws.js";
 import { Broker, InvalidGrant } from "./broker.js";
 import { Relink } from "./provider.js";
-import { hash, nowSeconds, type ProviderTokens } from "./store.js";
-import { service, required } from "./lambda.js";
+import { nowSeconds, type ProviderTokens } from "./store.js";
+import { service, required } from "./service.js";
 import { DevelopmentPairing } from "./pairing.js";
 import { inventory } from "./inventory.js";
 
@@ -29,34 +29,15 @@ async function refresh(old: string): Promise<ProviderTokens> {
 
 export async function gateways(link: string, access: string, transport: typeof fetch = fetch) {
   const { gatewayIds } = await inventory(access, transport);
-  return gatewayIds.map((id, i) => ({
-    endpointId: "gateway-" + hash(link + "/" + id),
-    manufacturerName: "VELUX", description: "VELUX ACTIVE Gateway",
-    friendlyName: gatewayIds.length === 1 ? "VELUX Gateway" : "VELUX Gateway " + (i + 1),
-    displayCategories: ["HUB"], cookie: {},
-    capabilities: [{ type: "AlexaInterface", interface: "Alexa", version: "3" }],
-  }));
+  return gatewayEndpoints(link, gatewayIds);
 }
 
-type Directive = { header?: { name?: string; namespace?: string; payloadVersion?: string };
-  payload?: { scope?: { token?: string; type?: string } } };
 export async function discover(directive: Directive, broker: Broker, read = gateways) {
-  const respond = (namespace: string, name: string, payload: object) => ({
-    event: { header: { namespace, name, messageId: randomUUID(), payloadVersion: "3" }, payload },
-  });
-  const fail = (type: string) => respond("Alexa", "ErrorResponse", { type, message: "Gateway discovery failed" });
-  if (directive.header?.namespace !== "Alexa.Discovery" || directive.header.name !== "Discover" ||
-      directive.header.payloadVersion !== "3") return fail("INVALID_DIRECTIVE");
-  const scope = directive.payload?.scope;
-  if (scope?.type !== "BearerToken" || !scope.token) return fail("INVALID_AUTHORIZATION_CREDENTIAL");
-  try {
-    const endpoints = await broker.withAccess(scope.token, read);
-    console.info("dev.discovery.success", endpoints.length);
-    return respond("Alexa.Discovery", "Discover.Response", { endpoints });
-  } catch (error) {
-    console.info("dev.discovery.failed", error instanceof InvalidGrant ? "grant" : "service");
-    return fail(error instanceof InvalidGrant ? "INVALID_AUTHORIZATION_CREDENTIAL" : "INTERNAL_ERROR");
-  }
+  const result = await discoverGateways(directive, broker, read);
+  const payload = result.event.payload;
+  if ("endpoints" in payload) console.info("dev.discovery.success", payload.endpoints.length);
+  else console.info("dev.discovery.failed", payload.type === "INVALID_AUTHORIZATION_CREDENTIAL" ? "grant" : "service");
+  return result;
 }
 
 async function setup() {

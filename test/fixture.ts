@@ -2,7 +2,8 @@ import { strict as assert } from "node:assert";
 import { DynamoDBClient, CreateTableCommand } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { Broker } from "../src/broker.js";
-import { Linking } from "../src/http.js";
+import { DEVICE_NOTICE, Linking } from "../src/http.js";
+import { HostedConsent } from "../src/consent.js";
 import { Provider } from "../src/provider.js";
 import { DynamoStore } from "../src/aws.js";
 import { hash, nowSeconds, random, type Store } from "../src/store.js";
@@ -60,7 +61,10 @@ export function fixture(store: Store) {
   const provider = new Provider(config.provider, now, transport);
   const vault = new EphemeralVault();
   const broker = new Broker(store, vault, provider, now);
-  const app = new Linking(config.alexa, broker, provider);
+  const consent = new HostedConsent(config.alexa, broker, async () => [
+    { kind: "Gateway", name: "Test", gatewayId: "synthetic-hub", home: "", room: "" },
+  ]);
+  const app = new Linking(config.alexa, broker, provider, consent);
   const verifier = random();
   const params = new URLSearchParams({ client_id: config.alexa.clientId,
     redirect_uri: redirect, state: "alexa/opaque+state==", response_type: "code",
@@ -87,9 +91,20 @@ export function fixture(store: Store) {
     return { callback, query, cookie };
   }
   async function grant() {
-    const { callback } = await begin();
-    const response = await callback();
-    assert.equal(response.status, 302);
+    const { callback, cookie } = await begin();
+    const result = await callback();
+    assert.equal(result.status, 303);
+    const review = new URL(result.headers.get("location")!, origin);
+    assert.equal(review.pathname, "/oauth/consent");
+    const state = review.searchParams.get("state")!;
+    const submit = (values: Record<string, string>) => app.handle(new Request(origin + review.pathname, {
+      method: "POST", headers: { origin, cookie }, body: new URLSearchParams({ state, ...values }),
+    }));
+    const preview = await submit({ action: "preview", notice: DEVICE_NOTICE });
+    const proof = /name="proof" value="([\w-]{43})"/.exec(await preview.text())?.[1];
+    assert(proof);
+    const response = await submit({ action: "confirm", proof });
+    assert.equal(response.status, 303);
     const location = new URL(response.headers.get("location")!);
     assert.equal(location.origin + location.pathname, redirect);
     assert.equal(location.searchParams.get("state"), params.get("state"));
@@ -105,5 +120,5 @@ export function fixture(store: Store) {
     assert.equal(result.status, 200);
     return await result.json() as { access_token: string; refresh_token: string; expires_in: number };
   };
-  return { params, stats, initial, app, broker, provider, begin, authorize, grant, post, link, vault };
+  return { params, stats, initial, app, broker, provider, consent, begin, authorize, grant, post, link, vault };
 }

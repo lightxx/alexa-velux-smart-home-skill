@@ -1,9 +1,9 @@
 import { Broker, InvalidGrant } from "./broker.js";
 import { equal, hash, random, row, type Flow } from "./store.js";
 import { https, type Provider } from "./provider.js";
-
-// Change this value when the scope or wording of the device notice changes.
-export const DEVICE_NOTICE = "device-list-v1";
+import { BadRequest, browserCookie, destination, DEVICE_NOTICE, fields, returnToAlexa } from "./forms.js";
+import type { HostedConsent } from "./consent.js";
+export { DEVICE_NOTICE, escape } from "./forms.js";
 
 export type LinkProvider = Pick<Provider, "start" | "exchange"> & {
   homePage?: () => string;
@@ -28,43 +28,6 @@ const securityHeaders = {
   "strict-transport-security": "max-age=31536000",
 };
 
-export const escape = (v: string) => v.replaceAll("&", "&amp;").replaceAll('"', "&quot;")
-  .replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-function landing(brand: string, url: string, cancel: string) {
-  return `<!doctype html><html lang="en"><meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Connect your VELUX account</title>
-  <style>
-  body{margin:0;background:#f4f6f7;color:#10243b;font:17px/1.5 system-ui,sans-serif}
-  main{box-sizing:border-box;max-width:29rem;margin:6vh auto;padding:2rem}
-  header{font-weight:700;color:#12695d}h1{font-size:2rem;line-height:1.15;letter-spacing:-.04em}
-  p{color:#395069}a{display:block;text-align:center;padding:.85rem;color:#164555;font-weight:600}
-  a.primary{margin-top:2rem;text-decoration:none;background:#095e54;color:white;border-radius:.65rem}
-  </style><main><header>${escape(brand)}</header>
-  <h1>Connect VELUX ACTIVE to Alexa</h1>
-  <p>Allow Alexa to discover your VELUX devices and request their status and controls.</p>
-  <p>You’ll sign in with the provider. This skill stores encrypted access and refresh tokens so it can respond to your requests.</p>
-  <a class="primary" href="${escape(url)}">Continue to sign in</a>
-  <a href="${escape(cancel)}">Cancel</a></main></html>`;
-}
-
-class BadRequest extends Error {}
-function fields(params: URLSearchParams) {
-  const found = new Set<string>();
-  for (const [k] of params) {
-    if (found.has(k)) throw new BadRequest();
-    found.add(k);
-  }
-  return (key: string) => params.get(key) ?? "";
-}
-
-function destination(redirect: string, state: string, key: "code" | "error", value: string) {
-  const url = new URL(redirect);
-  url.searchParams.set("state", state);
-  url.searchParams.set(key, value);
-  return url.href;
-}
-
 function fail(error: string, status = 400) {
   return Response.json({ error }, {
     status, headers: status === 401 ? { "www-authenticate": 'Basic realm="account-linking"' } : {},
@@ -74,7 +37,12 @@ function fail(error: string, status = 400) {
 export class Linking {
   readonly callback: string;
   private basic: string;
-  constructor(private config: AlexaConfig, private broker: Broker, private provider: LinkProvider) {
+  constructor(private config: AlexaConfig, private broker: Broker, private provider: LinkProvider,
+              private consent?: HostedConsent) {
+    // A provider must have exactly one review flow. Missing setup cannot silently
+    // turn the provider callback into an Alexa authorization code.
+    if (consent ? provider.review || provider.pairingPage : !provider.review || !provider.pairingPage)
+      throw new Error("Expected one account review flow");
     if (https(config.origin).origin !== config.origin || !config.brand ||
         !/^[a-zA-Z0-9._~-]+$/.test(config.clientId) || !/^[a-zA-Z0-9._~-]{32,}$/.test(config.clientSecret) ||
         !config.redirects.length) throw new Error("Invalid account linking configuration");
@@ -92,6 +60,8 @@ export class Linking {
         result = new Response(this.provider.homePage(), { headers: { "content-type": "text/html; charset=utf-8" } });
       } else if (request.method === "GET" && url.pathname === "/oauth/authorize") {
         result = await this.authorize(url.searchParams);
+      } else if (this.consent && url.pathname === "/oauth/consent") {
+        result = await this.consent.handle(request, url);
       } else if (request.method === "GET" && url.pathname === "/oauth/callback") {
         result = await this.finish(url.searchParams, request.headers.get("cookie") ?? "");
       } else if (request.method === "POST" && url.pathname === "/oauth/callback" && this.provider.review) {
@@ -116,12 +86,13 @@ export class Linking {
       else result = fail("temporarily_unavailable", 503);
     }
     for (const [key, value] of Object.entries(securityHeaders)) result.headers.set(key, value);
-    if (this.provider.review && result.headers.get("content-type")?.startsWith("text/html")) {
+    if (result.headers.get("content-type")?.startsWith("text/html")) {
       // no-referrer makes browsers send Origin: null on a form POST. Send only the
       // origin, never the OAuth query, while still requiring an exact Origin match.
       result.headers.set("referrer-policy", "strict-origin");
+      const targets = this.consent ? this.config.redirects.map(url => " " + new URL(url).origin).join("") : "";
       result.headers.set("content-security-policy", securityHeaders["content-security-policy"]
-        .replace("form-action 'none'", "form-action 'self'"));
+        .replace("form-action 'none'", "form-action 'self'" + targets));
     }
     return result;
   }
@@ -142,7 +113,7 @@ export class Linking {
     if (!await this.broker.store.commit({ after: row("flow", id, this.broker.now() + 600, { sealed }) }))
       throw new Error("Storage conflict");
     const cancel = destination(this.callback, upstreamState, "error", "access_denied");
-    const body = this.provider.pairingPage?.(upstreamState) ?? landing(this.config.brand, url, cancel);
+    const body = this.consent ? this.consent.landing(url, cancel) : this.provider.pairingPage!(upstreamState);
     return new Response(body, { headers: {
       "content-type": "text/html; charset=utf-8",
       "set-cookie": "__Host-link=" + browser + "; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax",
@@ -151,7 +122,7 @@ export class Linking {
 
   private async finish(query: URLSearchParams, cookie: string, invite?: string) {
     const get = fields(query);
-    const state = get("state"), browser = /(?:^|;\s*)__Host-link=([\w-]{43})(?:;|$)/.exec(cookie)?.[1];
+    const state = get("state"), browser = browserCookie(cookie);
     if (!browser || !/^[\w-]{43}$/.test(state) || !!get("error") === !!get("code")) throw new BadRequest();
     const id = hash(state);
     const before = await this.broker.read("flow", id);
@@ -167,12 +138,11 @@ export class Linking {
     let location = destination(flow.redirect, flow.state, "error", "access_denied");
     if (!get("error")) {
       const tokens = await this.provider.exchange(query, state, this.callback, flow.verifier);
+      if (this.consent) return this.consent.begin(flow, tokens, before.expiresAt);
       const code = await this.broker.issueCode(flow.redirect, flow.challenge, tokens);
       location = destination(flow.redirect, flow.state, "code", code);
     }
-    return new Response(null, { status: 302, headers: {
-      location, "set-cookie": "__Host-link=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
-    } });
+    return returnToAlexa(location);
   }
 
   private async post(request: Request, path: string) {
