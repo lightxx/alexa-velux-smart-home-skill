@@ -16,23 +16,7 @@ The private deployment was verified on December 17, 2026 at commit
 [`89e6b6d`](https://github.com/lightxx/alexa-velux-smart-home-skill/commit/89e6b6de8e22fd784eefccc0e72b349edddf2c60).
 **Keep the current Alexa link.** Unlinking it will not switch the skill to the prototype.
 
-## 1. Confirm a way to authorize a new account
-
-Ask VELUX or Netatmo this specific question.
-
-> Can an independent Alexa skill obtain read-only access to a VELUX ACTIVE
-> user's homes and devices, with renewable authorization? We need a way for
-> the user to approve access without sharing their password with the skill.
-> Is approval in the VELUX app available? How do we register a test client?
-
-- [ ] Record the supported approval method, required permissions, renewal
-  behavior and how users can withdraw access. Keep secrets out of the issue.
-- [ ] Confirm the test client can use that method with the real test account.
-
-**If no suitable method is available, pause here.** A change to Lambda,
-API Gateway or Secrets Manager cannot give the skill permission to read a
-new user's home. An invitation, a Mac helper and a simulated provider are
-all outside the first-time test.
+## 1. ---
 
 ## 2. Connect that authorization to the existing code
 
