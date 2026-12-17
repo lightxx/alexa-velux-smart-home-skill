@@ -111,8 +111,9 @@ test("hosted login holds an encrypted grant until review, then discovers only op
   const { page, confirm } = await app.review();
   assert.equal(page.headers["cache-control"], "no-store");
   assert.equal(page.headers["referrer-policy"], "strict-origin");
-  assert.match(String(page.headers["content-security-policy"]), /form-action 'self'/);
-  assert.doesNotMatch(String(page.headers["content-security-policy"]), /form-action 'self' \S/);
+  // The review page submits to this origin and is redirected on to Alexa, so form-action
+  // must allow the Alexa origin or the browser blocks the return after confirm or cancel.
+  assert.match(String(page.headers["content-security-policy"]), /form-action 'self' https:\/\/alexa\.example$/);
   assert.doesNotMatch(page.body, /type="checkbox"|Testcode|vendor-code/);
   assert.match(page.body, /2 Geräte gefunden/);
   assert.match(page.body, /&lt;Fenster&gt;/);
@@ -167,8 +168,7 @@ test("the setup page enforces a current acknowledgment and credentials before si
   const app = await openForm();
   const { key, cookie, landing, signIn, send } = app;
   assert.equal(landing.headers["referrer-policy"], "strict-origin");
-  assert.match(String(landing.headers["content-security-policy"]), /form-action 'self'/);
-  assert.doesNotMatch(String(landing.headers["content-security-policy"]), /form-action 'self' \S/);
+  assert.match(String(landing.headers["content-security-policy"]), /form-action 'self' https:\/\/alexa\.example$/);
   // A code at the callback belongs to the private pairing flow and is never exchanged here.
   assert.equal((await app.callback("code=vendor-code")).status, 400);
   const flow = await store.read("flow", hash(key));
@@ -198,26 +198,75 @@ test("the setup page enforces a current acknowledgment and credentials before si
   assert.deepEqual(app.reads, []);
 });
 
-test("a rejected sign-in can be retried up to a limit without ending the session early", async () => {
+test("a rejected sign-in retries up to a limit, then ends the session instead of inviting more", async () => {
   const app = await openForm();
   app.stats.error = "invalid_grant"; // The provider rejects the credentials.
-  for (let i = 0; i < 5; i++) {
+  // The first four rejections re-render the form so a typo can be corrected.
+  for (let i = 0; i < 4; i++) {
     const failed = await app.signIn();
     assert.equal(failed.status, 200);
     assert.match(failed.body, /role="alert"/);
     assert.match(failed.body, /type="password"/);
     assert.doesNotMatch(failed.body, new RegExp(account.password + "|confidential|Konto verknüpfen"));
   }
-  assert.equal(app.stats.login, 0);
-  // The sixth submission exhausts the budget and returns to Alexa.
+  // The fifth rejection is the last allowed attempt: end the session, never offer a sixth form.
   const exhausted = await app.signIn();
   assert.equal(exhausted.status, 303);
   const url = new URL(exhausted.location);
   assert.equal(url.origin + url.pathname, redirect);
   assert.equal(url.searchParams.get("error"), "access_denied");
+  assert(!url.searchParams.has("code"));
+  assert.equal(app.stats.login, 0);
+  // The session is over; a later submission is refused outright and never reaches VELUX.
   app.stats.error = "";
   assert.equal((await app.signIn()).status, 400);
   assert.equal(app.stats.login, 0);
+});
+
+test("a sign-in service failure returns the attempt and shows a neutral availability message", async () => {
+  const app = await openForm();
+  // A client/scope misconfiguration (400), throttling (429) and an outage (503) must all
+  // read as a service problem, not a wrong password, and must not leak the provider error.
+  for (const [error, status] of [["invalid_client", 400], ["temporarily_unavailable", 429],
+    ["server_error", 503]] as const) {
+    app.stats.error = error;
+    app.stats.status = status;
+    const result = await app.signIn();
+    assert.equal(result.status, 200);
+    assert.match(result.body, /nicht möglich/);
+    assert.doesNotMatch(result.body, /falsch/);
+    assert.doesNotMatch(result.body, new RegExp(error + "|confidential"));
+    const flow = await store.read("flow", hash(app.key));
+    assert(flow && flow.data.attempts === undefined); // the attempt was given back
+  }
+  assert.equal(app.stats.login, 0);
+  // Once VELUX recovers, the same session signs in normally with no attempts spent.
+  app.stats.error = "";
+  app.stats.status = 0;
+  assert.equal((await app.signIn()).status, 303);
+  assert.equal(app.stats.login, 1);
+});
+
+test("a slow successful sign-in is not discarded by a second, rejected submission", async () => {
+  const app = await openForm();
+  const arrived = new Promise<void>(resolve => { app.stats.onHold = resolve; });
+  let release!: () => void;
+  app.stats.hold = new Promise<void>(resolve => { release = resolve; });
+  // The first submission reserves its attempt, reaches the provider, and is held in flight.
+  const first = app.signIn();
+  await arrived;
+  // A second submission arrives while the first is still pending and is rejected.
+  app.stats.error = "invalid_grant";
+  const second = await app.signIn();
+  assert.equal(second.status, 200);
+  assert.match(second.body, /role="alert"/);
+  // Releasing the first sign-in must still open the review, not fail with a consumed flow.
+  release();
+  const result = await first;
+  assert.equal(result.status, 303);
+  assert.match(result.location, /^\/oauth\/consent\?state=[\w-]{43}$/);
+  assert.equal(app.stats.login, 1);
+  assert.equal(await store.read("flow", hash(app.key)), undefined);
 });
 
 test("canceling or timing out at the setup page never starts a sign-in", async () => {

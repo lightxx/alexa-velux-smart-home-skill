@@ -3,7 +3,7 @@ import { BadRequest, browserCookie, destination, DEVICE_NOTICE, fields, returnTo
 import type { AlexaConfig } from "./http.js";
 import { SignInRejected } from "./provider.js";
 import { retryPage, reviewPage, signInPage } from "./pairing-page.js";
-import { equal, hash, random, row, type Flow, type ProviderTokens, type Row } from "./store.js";
+import { equal, hash, random, row, type Flow, type ProviderTokens } from "./store.js";
 import { readDirectory, type DeviceDirectory } from "./velux-directory.js";
 
 // Exchanges the VELUX username and password for a provider grant.
@@ -53,15 +53,17 @@ export class HostedConsent {
     const flow: Flow = JSON.parse(await this.broker.vault.open("flow", id, before.data.sealed));
     if (!equal(flow.browser, hash(browser))) throw new BadRequest();
     const cancel = destination(this.config.origin + "/oauth/callback", key, "error", "access_denied");
+    const denied = () => returnToAlexa(destination(flow.redirect, flow.state, "error", "access_denied"), 303);
 
     const used = before.data.attempts ?? 0;
     if (used >= MAX_ATTEMPTS) {
-      // Too many sign-in attempts on this session. End it and return to Alexa.
-      if (!await this.broker.store.commit({ before })) throw new InvalidGrant();
-      return returnToAlexa(destination(flow.redirect, flow.state, "error", "access_denied"), 303);
+      // This session already spent its sign-in attempts. End it instead of trying again.
+      await this.broker.store.commit({ before });
+      return denied();
     }
-    // Reserve the attempt before contacting VELUX. The version bump serializes
-    // concurrent submissions so one session cannot fan out credential guesses.
+    // Reserve this attempt before contacting VELUX so the number of sign-in requests one
+    // session can make stays capped even when a request hangs, and so two submissions
+    // reading the same state cannot both reach the provider.
     const reserved = row("flow", id, before.expiresAt, { sealed: before.data.sealed, attempts: used + 1 });
     if (before.expiresAt <= this.broker.now() || !await this.broker.store.commit({ before, after: reserved }))
       throw new InvalidGrant();
@@ -70,30 +72,45 @@ export class HostedConsent {
     try {
       tokens = await this.signIn(email, password);
     } catch (error) {
-      // Re-render the form on a rejected password. Never echo the provider's message.
-      if (error instanceof SignInRejected) return html(signInPage(this.config.brand, key, cancel, "credentials"));
-      throw error;
+      if (!(error instanceof SignInRejected)) {
+        // A VELUX outage, throttling or misconfiguration is not a wrong password. Give the
+        // attempt back and show a neutral availability message that leaks no provider detail.
+        await this.broker.store.commit({ before: reserved,
+          after: row("flow", id, before.expiresAt, { sealed: before.data.sealed, ...(used && { attempts: used }) }) });
+        return html(signInPage(this.config.brand, key, cancel, "unavailable"));
+      }
+      // Wrong email or password. Never echo the provider's message.
+      if (used + 1 >= MAX_ATTEMPTS) {
+        // The final attempt failed. End the session rather than invite a retry we would refuse.
+        await this.broker.store.commit({ before: reserved });
+        return denied();
+      }
+      return html(signInPage(this.config.brand, key, cancel, "credentials"));
     }
     // The credentials are not needed again and are never persisted or logged.
-    return this.begin(flow, tokens, before.expiresAt, reserved);
+    return this.begin(flow, tokens, before.expiresAt, id);
   }
 
-  async begin({ state, challenge, browser, redirect }: Flow, tokens: ProviderTokens, deadline: number,
-              consume?: Row<"flow">) {
+  async begin({ state, challenge, browser, redirect }: Flow, tokens: ProviderTokens,
+              deadline: number, consume: string) {
     const key = random(), id = hash(key);
     const expiresAt = Math.min(deadline, tokens.expires - 60);
+    if (expiresAt <= this.broker.now()) throw new InvalidGrant();
     const [flow, sealed] = await Promise.all([
       this.broker.vault.seal("flow", id, JSON.stringify({ state, challenge, browser, redirect })),
       this.broker.vault.seal("consent", id, JSON.stringify(tokens)),
     ]);
-    if (expiresAt <= this.broker.now()) throw new InvalidGrant();
     const after = row("consent", id, expiresAt, { flow, sealed, notice: DEVICE_NOTICE });
-    // Consume the sign-in session in the same transaction that opens the review.
-    const committed = consume
-      ? await this.broker.store.commit({ before: consume }, { after })
-      : await this.broker.store.commit({ after });
-    if (!committed) throw consume ? new InvalidGrant() : new Error("Storage conflict");
-    return new Response(null, { status: 303, headers: { location: "/oauth/consent?state=" + key } });
+    // Open the review and consume the sign-in session in one transaction. Re-read the
+    // current flow each try so a concurrent attempt that only bumped the counter (a
+    // second, rejected submission) cannot discard this successful sign-in.
+    for (let attempt = 0; attempt <= MAX_ATTEMPTS; attempt++) {
+      const current = await this.broker.store.read("flow", consume);
+      if (!current) throw new InvalidGrant(); // already consumed by another successful sign-in
+      if (await this.broker.store.commit({ before: current }, { after }))
+        return new Response(null, { status: 303, headers: { location: "/oauth/consent?state=" + key } });
+    }
+    throw new InvalidGrant();
   }
 
   async handle(request: Request, url: URL) {

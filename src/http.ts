@@ -41,6 +41,7 @@ function fail(error: string, status = 400) {
 export class Linking {
   readonly callback: string;
   private basic: string;
+  private formAction: string;
   constructor(private config: AlexaConfig, private broker: Broker, private provider: LinkProvider,
               private consent?: HostedConsent) {
     // A provider must have exactly one review flow. Missing setup cannot silently
@@ -53,6 +54,10 @@ export class Linking {
     for (const url of config.redirects) https(url);
     this.callback = config.origin + "/oauth/callback";
     this.basic = "Basic " + Buffer.from(config.clientId + ":" + config.clientSecret).toString("base64");
+    // A form on these pages submits to this origin and is then redirected on to Alexa's
+    // callback. Browsers enforce form-action across that redirect, so the Alexa origins
+    // must be allowed or the return to Alexa after confirm or cancel is blocked.
+    this.formAction = "form-action 'self' " + [...new Set(config.redirects.map(r => new URL(r).origin))].join(" ");
   }
 
   async handle(request: Request) {
@@ -99,7 +104,7 @@ export class Linking {
       // form that carries the VELUX password.
       result.headers.set("referrer-policy", "strict-origin");
       result.headers.set("content-security-policy", securityHeaders["content-security-policy"]
-        .replace("form-action 'none'", "form-action 'self'"));
+        .replace("form-action 'none'", this.formAction));
     }
     return result;
   }

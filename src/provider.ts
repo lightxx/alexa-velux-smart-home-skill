@@ -54,7 +54,11 @@ export class Provider {
       );
       return this.tokens(await oauth.processGenericTokenEndpointResponse(this.server, this.client, response));
     } catch (error) {
-      if (error instanceof oauth.ResponseBodyError) throw new SignInRejected();
+      // A wrong email or password is reported as invalid_grant. Any other OAuth error
+      // (client or scope misconfiguration, throttling) or transport failure is a
+      // service problem, not a credential problem: let the caller show a neutral
+      // availability message instead of blaming the user's password.
+      if (error instanceof oauth.ResponseBodyError && error.error === "invalid_grant") throw new SignInRejected();
       throw error;
     }
   }
