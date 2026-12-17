@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
-import { config, fixture, origin, redirect } from "./fixture.js";
+import { account, config, fixture, origin, redirect } from "./fixture.js";
 import { MemoryStore } from "./local.js";
 import { Linking } from "../src/http.js";
 import { HostedConsent } from "../src/consent.js";
@@ -106,7 +106,7 @@ test("Alexa setup requires the checkbox before sign-in and confirms above the de
     ];
     return Response.json({ body: { homes: [{ rooms, modules }] } });
   });
-  const consent = new HostedConsent(alexa, broker, directory);
+  const consent = new HostedConsent(alexa, broker, directory, (u, p) => provider.signIn(u, p));
   const app = new Linking(alexa, broker, provider, consent);
   const browser = await chromium.launch(process.env.CHROME_BIN ?
     { executablePath: process.env.CHROME_BIN } : { channel: "chrome" });
@@ -114,20 +114,12 @@ test("Alexa setup requires the checkbox before sign-in and confirms above the de
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   page.setDefaultTimeout(5000);
   const posts: string[] = [];
-  let providerURL = "", reviewURL = "", destination = "";
+  let reviewURL = "", destination = "";
   await page.route("**/*", async route => {
     const req = route.request();
     const url = new URL(req.url());
-    const headers = await req.allHeaders();
-    if (url.origin === config.provider.issuer) {
-      assert(!headers.cookie);
-      stats.challenge = url.searchParams.get("code_challenge")!;
-      const state = url.searchParams.get("state")!;
-      assert.match(state, /^[\w-]{43}$/);
-      return route.fulfill({ contentType: "text/html",
-        body: `<a href="${origin}/oauth/callback?state=${state}&amp;code=vendor-code">Simulate approval</a>` });
-    }
     if (url.origin !== origin) return route.abort();
+    const headers = await req.allHeaders();
     if (req.method() === "POST") posts.push(headers.origin ?? "missing");
     const result = await app.handle(new Request(req.url(), { method: req.method(), headers, body: req.postData() }));
     if (result.status === 303) {
@@ -135,7 +127,6 @@ test("Alexa setup requires the checkbox before sign-in and confirms above the de
       // Follow the internal hop explicitly and stop before sending anything to Alexa.
       const target = result.headers.get("location")!;
       if (target.startsWith("/oauth/consent?")) reviewURL = origin + target;
-      else if (new URL(target).origin === config.provider.issuer) providerURL = target;
       else destination = target;
       return route.fulfill({ contentType: "text/plain", body: "Redirect" });
     }
@@ -147,27 +138,30 @@ test("Alexa setup requires the checkbox before sign-in and confirms above the de
   };
 
   await page.goto(origin + "/oauth/authorize?" + params);
-  assert.equal(await page.locator('input:not([type="hidden"]):not([type="checkbox"])').count(), 0);
+  // Only the VELUX email and password are visible text inputs; the state stays hidden.
+  assert.equal(await page.locator('input:not([type="hidden"]):not([type="checkbox"])').count(), 2);
+  const email = page.getByLabel("VELUX E-Mail-Adresse");
+  const password = page.getByLabel("VELUX Passwort");
   const notice = page.getByRole("checkbox", { name: /VELUX-Nutzungsbedingungen/ });
   assert.equal(await notice.isChecked(), false);
   await capture("1-acceptance");
-  const submit = page.getByRole("button", { name: "Weiter zu VELUX" });
+  await email.fill(account.email);
+  await password.fill(account.password);
+  const submit = page.getByRole("button", { name: "Anmelden" });
   await submit.click();
+  // The acknowledgment is still required, so nothing is submitted yet.
   assert(await notice.evaluate(el => el.matches(":invalid")));
   assert.deepEqual(posts, []);
-  assert.equal(providerURL, "");
+  assert.equal(reviewURL, "");
   await notice.check();
   await submit.click();
   await page.getByText("Redirect").waitFor();
   assert.deepEqual(posts, [origin]);
-  assert.equal(new URL(providerURL).origin, config.provider.issuer);
-  await page.goto(providerURL);
-  await page.getByText("Simulate approval").click();
-  await page.getByText("Redirect").waitFor();
-  assert(reviewURL && !reviewURL.includes("vendor-code"));
+  assert(reviewURL.includes("/oauth/consent?"));
   assert.equal(reads, 0);
   await page.goto(reviewURL);
   assert.equal(await page.getByRole("checkbox").count(), 0);
+  assert.equal(await page.locator('input[type="password"]').count(), 0);
   await page.getByRole("heading", { name: "5 Geräte gefunden" }).waitFor();
   assert.equal(reads, 1);
   assert.equal(await page.getByRole("listitem").count(), 5);

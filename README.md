@@ -11,19 +11,20 @@ account. First-time sign-in through the provider still needs live verification.
 ## How first-time account linking works
 
 The [standard Lambda](src/lambda.ts) implements the intended public flow. It needs no invitation
-or desktop helper. **Only the provider asks for your VELUX password.**
+or desktop helper. **Your VELUX password is sent once to VELUX to sign in and is never stored.**
 
-1. **Allow the device lookup.** Alexa opens the German setup page at `GET /oauth/authorize`.
-   Check the box to allow the skill to read your device list, then select **Weiter zu VELUX**.
-   You can also cancel before sign-in.
-2. **Sign in with the provider.** The provider returns your browser to `GET /oauth/callback`.
-   The service checks the browser session and exchanges the authorization code for provider tokens.
+1. **Enter your VELUX credentials.** Alexa opens the German setup page at `GET /oauth/authorize`.
+   Check the box to allow the skill to read your device list, enter your VELUX email and password,
+   then select **Anmelden**. You can also cancel before signing in.
+2. **Sign in with the provider.** The service signs in to VELUX server-side with your credentials,
+   keeps the resulting provider tokens on the server, and discards your password. A wrong password
+   shows the form again, up to a few attempts.
 3. **Review your devices.** The [review page](src/consent.ts) automatically loads the device list.
    If the lookup fails or finds no gateway, you can retry or cancel. A successful preview with
    a gateway lets you select **Konto verknüpfen** to confirm the link.
 4. **Return to Alexa.** Alexa redeems a single-use code at `POST /oauth/token` to complete the
-   link and receive a one-hour access token and a separate refresh token. The two OAuth exchanges
-   use separate PKCE challenges. The provider tokens stay on the server.
+   link and receive a one-hour access token and a separate refresh token. Alexa's own exchange
+   uses PKCE. The provider tokens stay on the server.
 
 ## What happens after linking
 

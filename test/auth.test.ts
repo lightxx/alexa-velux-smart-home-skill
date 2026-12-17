@@ -3,7 +3,7 @@ import { KMSClient, EncryptCommand, DecryptCommand } from "@aws-sdk/client-kms";
 import { KmsVault } from "../src/aws.js";
 import { after, test } from "node:test";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
-import { fixture, testStore, dynamo, config, basic, redirect } from "./fixture.js";
+import { fixture, testStore, dynamo, config, basic, redirect, origin, account } from "./fixture.js";
 import { Broker, InvalidGrant, TemporarilyUnavailable } from "../src/broker.js";
 import { hash, random, row } from "../src/store.js";
 import { handler } from "../src/lambda.js";
@@ -247,27 +247,27 @@ test("the HTTP service refuses missing or mixed account review modes", () => {
   assert.throws(() => service(config, broker, pairing, consent), /account review/);
 });
 
-test("provider callback binds browser, separate state and one-use session", async () => {
+test("sign-in binds the browser cookie, separate state and one-use session", async () => {
   const { begin, stats } = fixture(store);
-  const { callback, query } = await begin();
-  assert.equal((await callback("")).status, 400);
-  assert.equal((await callback("__Host-link=" + random())).status, 400);
-  const old = query.get("state")!;
-  query.set("state", random());
-  assert.equal((await callback()).status, 400);
-  query.set("state", old);
-  assert.equal((await callback()).status, 303);
-  assert.equal((await callback()).status, 400);
+  const { signIn } = await begin();
+  assert.equal((await signIn(undefined, "")).status, 400);
+  assert.equal((await signIn(undefined, "__Host-link=" + random())).status, 400);
+  assert.equal((await signIn({ email: account.email, password: account.password,
+    notice: DEVICE_NOTICE, state: random() })).status, 400);
+  assert.equal(stats.login, 0);
+  const result = await signIn();
+  assert.equal(result.status, 303);
+  assert.equal(new URL(result.headers.get("location")!, origin).pathname, "/oauth/consent");
+  assert.equal((await signIn()).status, 400);
   assert.equal(stats.login, 1);
 });
 
-test("cancellation returns only the original state and denial", async () => {
-  const { begin, stats, params } = fixture(store);
-  const { callback, query } = await begin();
-  query.delete("code");
-  query.set("error", "access_denied");
-  query.set("error_description", "sensitive");
-  const location = new URL((await callback()).headers.get("location")!);
+test("cancellation at the setup page returns only the original state and denial", async () => {
+  const { begin, stats, params, app } = fixture(store);
+  const { key, cookie } = await begin();
+  const query = new URLSearchParams({ state: key, error: "access_denied", error_description: "sensitive" });
+  const result = await app.handle(new Request(origin + "/oauth/callback?" + query, { headers: { cookie } }));
+  const location = new URL(result.headers.get("location")!);
   assert.deepEqual(Object.fromEntries(location.searchParams), { state: params.get("state"), error: "access_denied" });
   assert.equal(stats.login, 0);
 });
@@ -286,9 +286,9 @@ test("token endpoint authenticates client, enforces verifier, redirect, and sing
 
 test("explicit expiry even if DynamoDB TTL has not deleted the record", async () => {
   const { begin, grant, post, link, broker, stats } = fixture(store);
-  const { callback } = await begin();
+  const { signIn } = await begin();
   stats.time += 600;
-  assert.equal((await callback()).status, 400);
+  assert.equal((await signIn()).status, 400);
   const expired = await grant();
   stats.time += 120;
   assert.equal((await post(expired)).status, 400);

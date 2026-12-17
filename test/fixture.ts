@@ -12,12 +12,14 @@ import { EphemeralVault, MemoryStore } from "./local.js";
 export const config = {
   alexa: { origin: "https://link.example", brand: "Roof", clientId: "test-client",
     clientSecret: random(), redirects: ["https://alexa.example/callback"] },
-  provider: { issuer: "https://vendor.example", authorize: "https://vendor.example/consent",
+  provider: { issuer: "https://vendor.example",
     token: "https://vendor.example/token", clientId: "vendor-client", clientSecret: random(), scope: "read" },
 };
 export const basic = "Basic " + Buffer.from(config.alexa.clientId + ":" + config.alexa.clientSecret).toString("base64");
 export const origin = config.alexa.origin;
 export const redirect = config.alexa.redirects[0]!;
+// Synthetic VELUX credentials entered on the setup page.
+export const account = { email: "velux-user@example.test", password: "s3cret-pw" };
 export const dynamo = process.env.DYNAMO_TEST_ENDPOINT;
 export async function testStore() {
   if (!dynamo) return { store: new MemoryStore(), close() {} };
@@ -32,7 +34,7 @@ export async function testStore() {
 }
 
 export function fixture(store: Store) {
-  const stats = { login: 0, refresh: 0, time: nowSeconds(), error: "", rotate: true, challenge: "",
+  const stats = { login: 0, refresh: 0, time: nowSeconds(), error: "", rotate: true,
     refreshValue: "vendor-refresh-" + random(), access: "vendor-access-" + random() };
   const initial = stats.refreshValue;
   const now = () => stats.time;
@@ -41,10 +43,13 @@ export function fixture(store: Store) {
     assert.equal(options?.redirect, "manual");
     const body = new URLSearchParams(String(options?.body));
     assert.equal(body.get("client_secret"), config.provider.clientSecret);
-    if (body.get("grant_type") === "authorization_code") {
-      assert.equal(body.get("code"), "vendor-code");
-      assert.equal(body.get("redirect_uri"), origin + "/oauth/callback");
-      assert.equal(hash(body.get("code_verifier")!), stats.challenge);
+    if (body.get("grant_type") === "password") {
+      // The setup page sends the VELUX credentials to the token endpoint once.
+      assert.equal(body.get("username"), account.email);
+      assert.equal(body.get("password"), account.password);
+      assert.equal(body.get("scope"), config.provider.scope);
+      if (stats.error) return Response.json({ error: stats.error, error_description: "confidential" },
+        { status: stats.error === "invalid_grant" ? 400 : 503 });
       stats.login++;
     } else {
       assert.equal(body.get("grant_type"), "refresh_token");
@@ -63,13 +68,14 @@ export function fixture(store: Store) {
   const broker = new Broker(store, vault, provider, now);
   const consent = new HostedConsent(config.alexa, broker, async () => [
     { kind: "Gateway", name: "Test", gatewayId: "synthetic-hub", home: "", room: "" },
-  ]);
+  ], (u, p) => provider.signIn(u, p));
   const app = new Linking(config.alexa, broker, provider, consent);
   const verifier = random();
   const params = new URLSearchParams({ client_id: config.alexa.clientId,
     redirect_uri: redirect, state: "alexa/opaque+state==", response_type: "code",
     code_challenge_method: "S256", code_challenge: hash(verifier), scope: "devices" });
   const authorize = () => app.handle(new Request(origin + "/oauth/authorize?" + params));
+  const credentials = { email: account.email, password: account.password, notice: DEVICE_NOTICE };
   async function begin() {
     const page = await authorize();
     assert.equal(page.status, 200);
@@ -77,27 +83,25 @@ export function fixture(store: Store) {
     const session = page.headers.get("set-cookie")!;
     assert.match(session, /HttpOnly; Secure; SameSite=Lax/);
     const html = await page.text();
-    assert.doesNotMatch(html, /password|alexa\/opaque|vendor\.example/i);
+    // The page offers password fields but must not leak Alexa state or provider data.
+    assert.doesNotMatch(html, /alexa\/opaque|vendor\.example|vendor-access|vendor-refresh/i);
     const cookie = session.split(";")[0]!;
     const key = /name="state" value="([\w-]{43})"/.exec(html)![1]!;
-    const accepted = await app.handle(new Request(origin + "/oauth/authorize", {
-      method: "POST", headers: { origin, cookie }, body: new URLSearchParams({ state: key, notice: DEVICE_NOTICE }),
-    }));
-    assert.equal(accepted.status, 303);
-    const url = new URL(accepted.headers.get("location")!);
-    assert.equal(url.origin, config.provider.issuer);
-    const state = url.searchParams.get("state")!;
-    assert.notEqual(state, params.get("state"));
-    stats.challenge = url.searchParams.get("code_challenge")!;
-    assert.notEqual(stats.challenge, hash(verifier));
-    const query = new URLSearchParams({ state, code: "vendor-code" });
-    const callback = (value = cookie) => app.handle(new Request(origin + "/oauth/callback?" + query,
+    const signIn = (values: Record<string, string> = credentials, value = cookie,
+                    headers: Record<string, string> = {}) =>
+      app.handle(new Request(origin + "/oauth/authorize", {
+        method: "POST", headers: { origin, cookie: value, ...headers },
+        body: new URLSearchParams({ state: key, ...values }),
+      }));
+    // The setup page's cancel link returns through the callback.
+    const cancel = (value = cookie) => app.handle(new Request(
+      origin + "/oauth/callback?" + new URLSearchParams({ state: key, error: "access_denied" }),
       { headers: { cookie: value } }));
-    return { callback, query, cookie };
+    return { key, cookie, signIn, cancel };
   }
   async function grant() {
-    const { callback, cookie } = await begin();
-    const result = await callback();
+    const { cookie, signIn } = await begin();
+    const result = await signIn();
     assert.equal(result.status, 303);
     const review = new URL(result.headers.get("location")!, origin);
     assert.equal(review.pathname, "/oauth/consent");
