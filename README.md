@@ -7,26 +7,26 @@ only gateways as hubs. Individual device status and voice control are still pend
 The deployed [private development skill](src/development.ts) shows **Einmaliger Testcode**
 on its German setup page. This single-use invitation can reconnect an already authorized
 account. A live test verified device retrieval for that account. Unlinking the private
-skill won't switch it to the first-time prototype.
+skill won't switch it to the hosted sign-in flow.
 
-## How the first-time prototype works
+## How first-time account linking works
 
-The [standard Lambda](src/lambda.ts) is an **undeployed prototype** from PR #4. Its tests use
-synthetic credentials and a simulated provider. The
-[first-time account-linking checklist](docs/account-linking-next-steps.md) calls for replacing
-the prototype's password form so users can approve access without sharing their password with the skill.
+The [standard Lambda](src/lambda.ts) implements first-time sign-in on **the skill's own setup
+page**. This flow has been tested with synthetic accounts and a simulated provider. Deployment
+and live verification in the Alexa app are still pending.
 
-1. **Consent.** The browser test opens the German setup page at `GET /oauth/authorize`, checks
-   the box to allow a device lookup, and submits a test email and password with **Anmelden**.
-2. **Sign-in.** The prototype exchanges the credentials for provider tokens and discards the
-   password. The fifth rejection ends the session. Overlapping submissions and service outages
-   cost no extra attempts. During an outage, **Zurück zu Alexa** returns to Alexa.
+1. **Consent.** Alexa opens the German setup page at `GET /oauth/authorize`. The user allows
+   the device lookup and submits their VELUX email and password with **Anmelden**.
+2. **Sign-in.** The skill's [provider client](src/provider.ts) exchanges the credentials for
+   tokens on the server. The service discards the password without storing it or sending it
+   to Alexa. The fifth rejected sign-in ends the session. Overlapping submissions and service
+   outages cost no extra attempts. During an outage, **Zurück zu Alexa** returns to Alexa.
 3. **Device review.** The [review page](src/consent.ts) automatically loads the device list.
    If the lookup fails or finds no gateway, the page offers retry or cancellation. A successful
    preview with a gateway enables **Konto verknüpfen** to confirm the link.
-4. **Return to Alexa.** The simulated Alexa client redeems a single-use code at `POST /oauth/token` to complete the
-   link and receive a one-hour access token and a separate refresh token. Alexa's own exchange
-   uses PKCE. The provider tokens stay on the server.
+4. **Return to Alexa.** Alexa redeems a single-use code at `POST /oauth/token` using PKCE.
+   It receives a one-hour access token and a separate refresh token. The provider tokens
+   stay on the server.
 
 ## What happens after linking
 
@@ -44,9 +44,8 @@ KMS-encrypted grants in DynamoDB.
 
 **Automated tests** simulate Alexa and the provider. The [hosted flow tests](test/hosted.test.ts)
 cover duplicate submissions, outages, consent, preview, cancellation, and gateway discovery.
-The [broker tests](test/auth.test.ts)
-check that concurrent requests share a refresh and that a fresh broker can read rotated tokens
-from encrypted storage.
+The [broker tests](test/auth.test.ts) check that concurrent requests share a refresh and
+that a fresh broker can read rotated tokens from encrypted storage.
 
 **Live provider check on December 17, 2026.** A test account signed in through the community
 Python client on macOS. The provider issued a bearer token valid for 10,800 seconds. Two
@@ -55,8 +54,16 @@ requests, the test advanced only the in-memory TypeScript broker's clock to trig
 early refresh. The refresh token stayed the same in this run. Unlinking blocked further
 access through the local broker.
 
-**Still pending.** Confirm how the provider supports first-time authorization and renewal,
-then verify linking, discovery, renewal, and unlinking in a separate Alexa staging skill.
+## Staging the hosted flow
+
+The [deployment guide](docs/hosted-deployment.md) explains how to use
+[`scripts/hosted-deploy.sh`](scripts/hosted-deploy.sh) to create a separate AWS CloudFormation
+stack. It has its own API Gateway routes, Lambda function, DynamoDB table, and KMS key.
+The stack creates an empty Secrets Manager secret. Configure the Alexa and provider clients
+there before testing with a separate staging skill. The private invitation skill stays in place.
+
+The [staging checklist](docs/account-linking-next-steps.md) covers cancellation, first-time
+linking, gateway discovery before and after token renewal, and unlinking in the Alexa app.
 
 ## Run the tests
 
