@@ -49,6 +49,7 @@ async function inviteFixture() {
   params.set("code_challenge", hash(verifier));
   const open = async () => {
     const page = await linking.handle(new Request(origin + "/oauth/authorize?" + params));
+    assert.equal(page.headers.get("referrer-policy"), "strict-origin");
     const cookie = page.headers.get("set-cookie")!.split(";")[0]!;
     const html = await page.text();
     const state = /name="state" value="([^"]+)"/.exec(html)![1]!;
@@ -68,6 +69,7 @@ async function inviteFixture() {
 test("single-use relink shows the action before escaped VELUX devices, then transfers one grant at PKCE redemption", async () => {
   const { submit, visit, open, old, broker, digits, stats, verifier, result } = await inviteFixture();
   assert.equal((await submit(digits, { origin: "https://wrong.example" })).status, 400);
+  assert.equal((await submit(digits, { origin: "null" })).status, 400);
   assert.equal((await submit(digits, { cookie: "__Host-link=" + random() })).status, 400);
   assert.equal((await submit(digits, {}, { password: "no" })).status, 400);
   assert.match(await (await submit("wrong")).text(), /ungültig/);
@@ -76,7 +78,7 @@ test("single-use relink shows the action before escaped VELUX devices, then tran
   const response = await submit(digits.match(/.{4}/g)!.join(" "));
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(response.headers.get("referrer-policy"), "strict-origin");
   const html = await response.text();
   assert.match(html, /6 Geräte gefunden/);
   assert.match(html, /Konto verknüpfen[\s\S]*<ul>/);

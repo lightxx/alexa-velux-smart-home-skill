@@ -112,9 +112,13 @@ export class Linking {
       else result = fail("temporarily_unavailable", 503);
     }
     for (const [key, value] of Object.entries(securityHeaders)) result.headers.set(key, value);
-    if (this.provider.review && result.headers.get("content-type")?.startsWith("text/html"))
+    if (this.provider.review && result.headers.get("content-type")?.startsWith("text/html")) {
+      // no-referrer makes browsers send Origin: null on a form POST. Send only the
+      // origin, never the OAuth query, while still requiring an exact Origin match.
+      result.headers.set("referrer-policy", "strict-origin");
       result.headers.set("content-security-policy", securityHeaders["content-security-policy"]
         .replace("form-action 'none'", "form-action 'self'"));
+    }
     return result;
   }
 
