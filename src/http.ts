@@ -1,6 +1,12 @@
 import { Broker, InvalidGrant } from "./broker.js";
 import { equal, hash, random, row, type Flow } from "./store.js";
-import { https, Provider } from "./provider.js";
+import { https, type Provider } from "./provider.js";
+
+export type LinkProvider = Pick<Provider, "start" | "exchange"> & {
+  homePage?: () => string;
+  pairingPage?: (state: string) => string;
+  review?: (state: string, code: string, expiresAt: number, invite?: string) => Promise<string | undefined>;
+};
 
 export interface AlexaConfig {
   origin: string;
@@ -19,7 +25,7 @@ const securityHeaders = {
   "strict-transport-security": "max-age=31536000",
 };
 
-const escape = (v: string) => v.replaceAll("&", "&amp;").replaceAll('"', "&quot;")
+export const escape = (v: string) => v.replaceAll("&", "&amp;").replaceAll('"', "&quot;")
   .replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 function landing(brand: string, url: string, cancel: string) {
   return `<!doctype html><html lang="en"><meta charset="utf-8">
@@ -65,7 +71,7 @@ function fail(error: string, status = 400) {
 export class Linking {
   readonly callback: string;
   private basic: string;
-  constructor(private config: AlexaConfig, private broker: Broker, private provider: Provider) {
+  constructor(private config: AlexaConfig, private broker: Broker, private provider: LinkProvider) {
     if (https(config.origin).origin !== config.origin || !config.brand ||
         !/^[a-zA-Z0-9._~-]+$/.test(config.clientId) || !/^[a-zA-Z0-9._~-]{32,}$/.test(config.clientSecret) ||
         !config.redirects.length) throw new Error("Invalid account linking configuration");
@@ -79,10 +85,23 @@ export class Linking {
     try {
       const url = new URL(request.url);
       if (url.origin !== this.config.origin || url.search.length > 8192) throw new BadRequest();
-      if (request.method === "GET" && url.pathname === "/oauth/authorize") {
+      if (request.method === "GET" && url.pathname === "/" && this.provider.homePage) {
+        result = new Response(this.provider.homePage(), { headers: { "content-type": "text/html; charset=utf-8" } });
+      } else if (request.method === "GET" && url.pathname === "/oauth/authorize") {
         result = await this.authorize(url.searchParams);
       } else if (request.method === "GET" && url.pathname === "/oauth/callback") {
         result = await this.finish(url.searchParams, request.headers.get("cookie") ?? "");
+      } else if (request.method === "POST" && url.pathname === "/oauth/callback" && this.provider.review) {
+        if (url.search || request.headers.get("origin") !== this.config.origin ||
+            request.headers.get("content-type")?.split(";")[0] !== "application/x-www-form-urlencoded")
+          throw new BadRequest();
+        const body = await request.text();
+        if (body.length > 256) throw new BadRequest();
+        const params = new URLSearchParams(body);
+        const get = fields(params);
+        if (params.size !== 2 || !params.has("invite")) throw new BadRequest();
+        result = await this.finish(new URLSearchParams({ state: get("state"), code: "review" }),
+          request.headers.get("cookie") ?? "", get("invite"));
       } else if (request.method === "POST" && ["/oauth/token", "/oauth/revoke"].includes(url.pathname)) {
         if (url.search) throw new BadRequest();
         result = await this.post(request, url.pathname);
@@ -93,6 +112,9 @@ export class Linking {
       else result = fail("temporarily_unavailable", 503);
     }
     for (const [key, value] of Object.entries(securityHeaders)) result.headers.set(key, value);
+    if (this.provider.review && result.headers.get("content-type")?.startsWith("text/html"))
+      result.headers.set("content-security-policy", securityHeaders["content-security-policy"]
+        .replace("form-action 'none'", "form-action 'self'"));
     return result;
   }
 
@@ -112,20 +134,28 @@ export class Linking {
     if (!await this.broker.store.commit({ after: row("flow", id, this.broker.now() + 600, { sealed }) }))
       throw new Error("Storage conflict");
     const cancel = destination(this.callback, upstreamState, "error", "access_denied");
-    return new Response(landing(this.config.brand, url, cancel), { headers: {
+    const body = this.provider.pairingPage?.(upstreamState) ?? landing(this.config.brand, url, cancel);
+    return new Response(body, { headers: {
       "content-type": "text/html; charset=utf-8",
       "set-cookie": "__Host-link=" + browser + "; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax",
     } });
   }
 
-  private async finish(query: URLSearchParams, cookie: string) {
+  private async finish(query: URLSearchParams, cookie: string, invite?: string) {
     const get = fields(query);
     const state = get("state"), browser = /(?:^|;\s*)__Host-link=([\w-]{43})(?:;|$)/.exec(cookie)?.[1];
     if (!browser || !/^[\w-]{43}$/.test(state) || !!get("error") === !!get("code")) throw new BadRequest();
     const id = hash(state);
     const before = await this.broker.read("flow", id);
     const flow: Flow = JSON.parse(await this.broker.vault.open("flow", id, before.data.sealed));
-    if (!equal(flow.browser, hash(browser)) || !await this.broker.store.commit({ before })) throw new BadRequest();
+    if (!equal(flow.browser, hash(browser))) throw new BadRequest();
+    if (!get("error") && this.provider.review) {
+      const page = await this.provider.review(state, get("code"), before.expiresAt, invite);
+      if (page !== undefined) return new Response(page, {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+    }
+    if (!await this.broker.store.commit({ before })) throw new BadRequest();
     let location = destination(flow.redirect, flow.state, "error", "access_denied");
     if (!get("error")) {
       const tokens = await this.provider.exchange(query, state, this.callback, flow.verifier);

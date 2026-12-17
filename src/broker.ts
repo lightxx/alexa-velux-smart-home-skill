@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { equal, hash, random, row, type Clock, type Kind, type ProviderTokens, type Store, type Vault } from "./store.js";
+import { equal, hash, random, row, type Clock, type Kind, type PriorLink, type ProviderTokens, type Store, type Vault } from "./store.js";
 import { Provider, Relink } from "./provider.js";
 
 export const ACCESS_SECONDS = 3600;
@@ -19,11 +19,13 @@ export class Broker {
     return item;
   }
 
-  async issueCode(redirect: string, challenge: string, tokens: ProviderTokens) {
+  async issueCode(redirect: string, challenge: string, tokens: ProviderTokens & { prior?: PriorLink }) {
     const code = random();
     const link = random();
-    const sealed = await this.vault.seal("provider", link, JSON.stringify(tokens));
-    const after = row("code", hash(code), this.now() + 120, { link, redirect, challenge, sealed });
+    const { prior, ...pair } = tokens;
+    const sealed = await this.vault.seal("provider", link, JSON.stringify(pair));
+    const after = row("code", hash(code), this.now() + 120, { link, redirect, challenge, sealed,
+      ...(prior && { prior }) });
     if (!await this.store.commit({ after })) throw new TemporarilyUnavailable();
     return code;
   }
@@ -39,13 +41,17 @@ export class Broker {
   async redeem(code: string, redirect: string, verifier: string) {
     if (!opaque.test(code) || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) throw new InvalidGrant();
     const before = await this.read("code", hash(code));
-    const { link, sealed, challenge } = before.data;
+    const { link, sealed, challenge, prior } = before.data;
     if (redirect !== before.data.redirect || !equal(hash(verifier), challenge)) throw new InvalidGrant();
+    // Move the existing test grant only on redemption. Cancellation, a stale invitation
+    // or a concurrent unlink must never duplicate or resurrect an authorization.
+    const previous = prior && await this.read("link", prior.link);
+    if (previous && (previous.version !== prior!.version || previous.data.refreshingUntil)) throw new InvalidGrant();
     const refresh = random();
     const { after, reply } = this.access(link);
     const expires = this.now() + INACTIVE;
     const committed = await this.store.commit(
-      { before }, { after },
+      { before }, { after }, ...(previous ? [{ before: previous }] : []),
       { after: row("refresh", hash(refresh), expires, { link }) },
       { after: row("link", link, expires + ACCESS_SECONDS, { sealed }) },
     );

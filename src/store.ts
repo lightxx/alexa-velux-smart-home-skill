@@ -11,6 +11,7 @@ export interface ProviderTokens {
   refresh: string;
   expires: number;
 }
+export interface PriorLink { link: string; version: string }
 export interface Flow {
   state: string;
   redirect: string;
@@ -19,8 +20,10 @@ export interface Flow {
   verifier: string;
 }
 interface Records {
+  invite: PriorLink;
+  pairing: { prior: PriorLink; reviewed: boolean };
   flow: { sealed: string };
-  code: { redirect: string; challenge: string; link: string; sealed: string };
+  code: { redirect: string; challenge: string; link: string; sealed: string; prior?: PriorLink };
   link: { sealed: string; refreshingUntil?: number };
   access: { link: string };
   refresh: { link: string };

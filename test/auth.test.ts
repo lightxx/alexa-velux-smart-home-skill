@@ -8,11 +8,168 @@ import { InvalidGrant, TemporarilyUnavailable } from "../src/broker.js";
 import { hash, random, row } from "../src/store.js";
 import { handler, service } from "../src/lambda.js";
 import { MemoryStore } from "./local.js";
+import { DevelopmentPairing } from "../src/pairing.js";
+import { Linking } from "../src/http.js";
+import { discover, gateways } from "../src/development.js";
+import { inventory } from "../src/inventory.js";
 
 const { store, close } = await testStore();
 after(close);
 console.log("Auth storage:", dynamo ? "DynamoDB Local" : "memory");
 const inspect = async (id: string, access: string) => ({ id, access });
+
+const homes = [{ name: "Home A", rooms: [{ id: "room-id", name: "Küche & Bad", module_ids: ["shade-id"] }],
+  modules: [
+    { type: "NXG", id: "hub-id", name: "VELUX Gateway" },
+    { type: "NXO", id: "window-id", name: "<Fenster>", room_id: "room-id", velux_type: "window" },
+    { type: "NXO", id: "shade-id", name: "Süd", velux_type: "shutter" },
+    { type: "NXO", id: "shade-id", name: "Duplicate" },
+    { type: "NXO", id: "other-id", name: "other-id" },
+    { type: "NXS", id: "sensor-id" }, { type: "NXD", id: "switch-id" },
+    { type: "NATherm1", id: "thermostat-id", name: "Exclude me" },
+  ] }];
+
+async function inviteFixture() {
+  const { broker, vault, params, stats, link } = fixture(store);
+  const old = await link();
+  const prior = await broker.withAccess(old.access_token, inspect);
+  const oldRow = await broker.read("link", prior.id);
+  const digits = BigInt("0x" + Buffer.from(random(), "base64url").toString("hex")).toString().slice(-16);
+  const ticket = row("invite", hash(digits), stats.time + 600, { link: prior.id, version: oldRow.version });
+  assert(await store.commit({ after: ticket }));
+  const result = { status: 200, homes, reads: 0 };
+  const pair = new DevelopmentPairing(store, vault, broker.now, access => inventory(access, async (_, options) => {
+    result.reads++;
+    assert.equal(new Headers(options?.headers).get("authorization"), "Bearer " + stats.access);
+    return Response.json({ body: { homes: result.homes } }, { status: result.status });
+  }));
+  const linking = new Linking(config.alexa, broker, pair);
+  const origin = config.alexa.origin;
+  const verifier = random();
+  params.set("code_challenge", hash(verifier));
+  const open = async () => {
+    const page = await linking.handle(new Request(origin + "/oauth/authorize?" + params));
+    const cookie = page.headers.get("set-cookie")!.split(";")[0]!;
+    const html = await page.text();
+    const state = /name="state" value="([^"]+)"/.exec(html)![1]!;
+    assert.doesNotMatch(html, /type="password"|Konto verknüpfen|Küche|Süd|Mac|Computer|<details>/);
+    assert.equal((html.match(/<input /g) ?? []).length, 2);
+    const submit = (invite = digits, override = {}, extra = {}) => linking.handle(new Request(origin + "/oauth/callback", {
+      method: "POST", headers: { cookie, origin, "content-type": "application/x-www-form-urlencoded", ...override },
+      body: new URLSearchParams({ state, invite, ...extra }),
+    }));
+    const visit = (action = "code=confirm") => linking.handle(new Request(
+      origin + "/oauth/callback?state=" + state + "&" + action, { headers: { cookie } }));
+    return { submit, visit };
+  };
+  return { old, digits, broker, stats, result, verifier, open, ...await open() };
+}
+
+test("single-use relink shows the action before escaped VELUX devices, then transfers one grant at PKCE redemption", async () => {
+  const { submit, visit, open, old, broker, digits, stats, verifier, result } = await inviteFixture();
+  assert.equal((await submit(digits, { origin: "https://wrong.example" })).status, 400);
+  assert.equal((await submit(digits, { cookie: "__Host-link=" + random() })).status, 400);
+  assert.equal((await submit(digits, {}, { password: "no" })).status, 400);
+  assert.match(await (await submit("wrong")).text(), /ungültig/);
+  assert.doesNotMatch(await (await visit()).text(), /Konto verknüpfen/);
+  assert.equal(result.reads, 0);
+  const response = await submit(digits.match(/.{4}/g)!.join(" "));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+  const html = await response.text();
+  assert.match(html, /6 Geräte gefunden/);
+  assert.match(html, /Konto verknüpfen[\s\S]*<ul>/);
+  assert.match(html, /&lt;Fenster&gt;/);
+  assert.match(html, /Küche &amp; Bad · Dachfenster/);
+  assert.match(html, /Küche &amp; Bad · Rollladen/);
+  assert.match(html, /Antrieb/);
+  assert.match(html, /Abwesenheitsschalter/);
+  assert.match(html, /Raumklimasensor/);
+  assert.doesNotMatch(html, /-id|Exclude me|Duplicate|<Fenster>|vendor-|Home A/);
+  assert(!html.includes(digits));
+  assert.match(await (await (await open()).submit()).text(), /bereits verwendet/);
+  assert.equal(result.reads, 1);
+  const location = new URL((await visit()).headers.get("location")!);
+  assert.equal((await visit()).status, 400);
+  const code = location.searchParams.get("code")!;
+  await assert.rejects(broker.redeem(code, redirect, random()), InvalidGrant);
+  assert.equal((await broker.withAccess(old.access_token, inspect)).access, stats.access);
+  const grant = await broker.redeem(code, redirect, verifier);
+  await assert.rejects(broker.renew(old.refresh_token), InvalidGrant);
+  await assert.rejects(broker.withAccess(old.access_token, inspect), InvalidGrant);
+  assert.equal((await broker.withAccess(grant.access_token, inspect)).access, stats.access);
+  assert.equal(stats.login, 1);
+  await broker.revoke(grant.refresh_token);
+});
+
+test("errors and missing gateways allow retry, cancellation keeps the original authorization", async () => {
+  const { submit, visit, result, old, stats, broker } = await inviteFixture();
+  result.status = 503;
+  assert.match(await (await submit()).text(), /Erneut versuchen/);
+  result.status = 200;
+  result.homes = [];
+  const empty = await (await visit()).text();
+  assert.match(empty, /Keine Geräte gefunden/);
+  assert.doesNotMatch(empty, /Konto verknüpfen/);
+  result.homes = homes;
+  assert.match(await (await visit("code=review")).text(), /6 Geräte gefunden/);
+  const response = await visit("error=access_denied");
+  assert.equal(new URL(response.headers.get("location")!).searchParams.get("error"), "access_denied");
+  assert.equal((await visit()).status, 400);
+  assert.equal((await broker.withAccess(old.access_token, inspect)).access, stats.access);
+});
+
+test("only one phone can claim a test code, even when requests arrive together", async () => {
+  const { open, submit, result } = await inviteFixture();
+  const second = await open();
+  const responses = await Promise.all([submit(), second.submit()]);
+  const views = await Promise.all(responses.map(r => r.text()));
+  assert.equal(views.filter(s => s.includes("Konto verknüpfen")).length, 1);
+  assert.equal(views.filter(s => s.includes("bereits verwendet")).length, 1);
+  assert.equal(result.reads, 1);
+});
+
+test("an expired invite cannot be used with a fresh browser session", async () => {
+  const { open, stats, result } = await inviteFixture();
+  stats.time += 600;
+  assert.match(await (await (await open()).submit()).text(), /abgelaufen/);
+  assert.equal(result.reads, 0);
+});
+
+test("revocation during a test transfer cannot restore a previous authorization", async () => {
+  const { submit, visit, broker, old, verifier } = await inviteFixture();
+  await submit();
+  const code = new URL((await visit()).headers.get("location")!).searchParams.get("code")!;
+  await broker.revoke(old.refresh_token);
+  await assert.rejects(broker.redeem(code, redirect, verifier), InvalidGrant);
+});
+
+test("discovery returns only an opaque gateway identifier and never moves a device", async () => {
+  const { broker, link, stats } = fixture(store);
+  const grant = await link();
+  let requests = 0;
+  const read = (id: string, token: string) => gateways(id, token, async (url, options) => {
+    requests++;
+    assert.equal(url, "https://api.netatmo.com/api/homesdata");
+    assert.equal(options?.redirect, "error");
+    assert.equal(new Headers(options?.headers).get("authorization"), "Bearer " + stats.access);
+    return Response.json({ body: { homes: [{ modules: [{ id: "private-hub", type: "NXG" },
+      { id: "private-shutter", type: "NXO" }] }] } });
+  });
+  const header = { namespace: "Alexa.Discovery", name: "Discover", payloadVersion: "3" };
+  const payload = { scope: { type: "BearerToken", token: grant.access_token } };
+  const result = await discover({ header, payload }, broker, read);
+  assert.equal(result.event.header.name, "Discover.Response");
+  assert.deepEqual((result.event.payload as { endpoints: { displayCategories: string[] }[] })
+    .endpoints.map(e => e.displayCategories), [["HUB"]]);
+  assert.doesNotMatch(JSON.stringify(result), /private-|vendor-access/);
+  assert(!JSON.stringify(result).includes(grant.access_token));
+  await discover({ header: { ...header, name: "TurnOn" }, payload }, broker, read);
+  await broker.revoke(grant.access_token);
+  assert.equal((await discover({ header, payload }, broker, read)).event.header.name, "ErrorResponse");
+  assert.equal(requests, 1);
+});
 
 test("complete OAuth round trip, no provider grants in Alexa response or storage plaintext", async () => {
   const { link, stats, broker } = fixture(store);
