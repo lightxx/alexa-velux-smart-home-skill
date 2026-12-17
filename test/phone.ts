@@ -1,13 +1,20 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
-import { config, fixture, origin, redirect } from "./fixture.js";
+import { account, config, fixture, origin, redirect } from "./fixture.js";
 import { MemoryStore } from "./local.js";
 import { Linking } from "../src/http.js";
 import { HostedConsent } from "../src/consent.js";
 import { createVeluxDirectory } from "../src/velux-directory.js";
 import { DevelopmentPairing } from "../src/pairing.js";
 import { hash, row } from "../src/store.js";
+import { createServer, type Server } from "node:https";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
 
 // A real browser generates POST headers, enforces CSP and manages the secure cookie.
 // Route the synthetic site in process and stop at the Alexa redirect.
@@ -106,81 +113,136 @@ test("Alexa setup requires the checkbox before sign-in and confirms above the de
     ];
     return Response.json({ body: { homes: [{ rooms, modules }] } });
   });
-  const consent = new HostedConsent(alexa, broker, directory);
+  const consent = new HostedConsent(alexa, broker, directory, (u, p) => provider.signIn(u, p));
   const app = new Linking(alexa, broker, provider, consent);
-  const browser = await chromium.launch(process.env.CHROME_BIN ?
-    { executablePath: process.env.CHROME_BIN } : { channel: "chrome" });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  page.setDefaultTimeout(5000);
+  // A real browser enforces form-action across the redirect back to Alexa. Serve the skill
+  // and a stand-in Alexa callback from one local TLS server on two real origins, and map
+  // both hostnames onto it so the browser performs genuine cross-origin navigation.
+  const certDir = mkdtempSync(join(tmpdir(), "velux-tls-"));
+  t.after(() => rmSync(certDir, { recursive: true, force: true }));
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-days", "2", "-nodes",
+    "-keyout", join(certDir, "key.pem"), "-out", join(certDir, "cert.pem"),
+    "-subj", "/CN=link.example", "-addext", "subjectAltName=DNS:link.example,DNS:alexa.example"],
+    { stdio: "ignore" });
   const posts: string[] = [];
-  let providerURL = "", reviewURL = "", destination = "";
-  await page.route("**/*", async route => {
-    const req = route.request();
-    const url = new URL(req.url());
-    const headers = await req.allHeaders();
-    if (url.origin === config.provider.issuer) {
-      assert(!headers.cookie);
-      stats.challenge = url.searchParams.get("code_challenge")!;
-      const state = url.searchParams.get("state")!;
-      assert.match(state, /^[\w-]{43}$/);
-      return route.fulfill({ contentType: "text/html",
-        body: `<a href="${origin}/oauth/callback?state=${state}&amp;code=vendor-code">Simulate approval</a>` });
-    }
-    if (url.origin !== origin) return route.abort();
-    if (req.method() === "POST") posts.push(headers.origin ?? "missing");
-    const result = await app.handle(new Request(req.url(), { method: req.method(), headers, body: req.postData() }));
-    if (result.status === 303) {
-      // Playwright routing cannot intercept each hop of a redirect chain.
-      // Follow the internal hop explicitly and stop before sending anything to Alexa.
-      const target = result.headers.get("location")!;
-      if (target.startsWith("/oauth/consent?")) reviewURL = origin + target;
-      else if (new URL(target).origin === config.provider.issuer) providerURL = target;
-      else destination = target;
-      return route.fulfill({ contentType: "text/plain", body: "Redirect" });
-    }
-    return route.fulfill({ status: result.status, headers: Object.fromEntries(result.headers), body: await result.text() });
+  const callbacks: URL[] = [];
+  const callbackOrigin = new URL(redirect).origin, callbackPath = new URL(redirect).pathname;
+  const server: Server = createServer(
+    { key: readFileSync(join(certDir, "key.pem")), cert: readFileSync(join(certDir, "cert.pem")) },
+    (req, res) => void (async () => {
+      if (("https://" + (req.headers.host ?? "")).startsWith(callbackOrigin)) {
+        // The browser followed the account-linking redirect to Alexa's own callback origin.
+        const url = new URL(req.url ?? "/", callbackOrigin);
+        if (url.pathname === callbackPath) callbacks.push(url); // ignore a favicon probe
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end("<h1>Zurück zu Alexa</h1>");
+        return;
+      }
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      if (req.method === "POST") posts.push(req.headers.origin ?? "missing");
+      const headers = new Headers();
+      for (const [key, value] of Object.entries(req.headers)) if (typeof value === "string") headers.set(key, value);
+      const result = await app.handle(new Request(origin + req.url, {
+        method: req.method, headers, body: chunks.length ? Buffer.concat(chunks) : undefined,
+      }));
+      res.writeHead(result.status, Object.fromEntries(result.headers));
+      res.end(Buffer.from(await result.arrayBuffer()));
+    })().catch(error => { res.writeHead(500); res.end(String(error)); }));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const port = (server.address() as AddressInfo).port;
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+
+  const browser = await chromium.launch({
+    ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" }),
+    args: [`--host-resolver-rules=MAP link.example 127.0.0.1:${port}, MAP alexa.example 127.0.0.1:${port}`,
+      "--proxy-server=direct://"],
   });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 },
+    isMobile: true, hasTouch: true, ignoreHTTPSErrors: true });
+  page.setDefaultTimeout(5000);
   const capture = async (name: string) => {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     await page.screenshot({ path: ".local/hosted-flow/" + name + ".png", fullPage: true });
   };
+  const submitSetup = async () => {
+    await page.goto(origin + "/oauth/authorize?" + params);
+    await page.getByLabel("VELUX E-Mail-Adresse").fill(account.email);
+    await page.getByLabel("VELUX Passwort").fill(account.password);
+    await page.getByRole("checkbox", { name: /VELUX-Nutzungsbedingungen/ }).check();
+    await page.getByRole("button", { name: "Anmelden" }).click();
+  };
 
   await page.goto(origin + "/oauth/authorize?" + params);
-  assert.equal(await page.locator('input:not([type="hidden"]):not([type="checkbox"])').count(), 0);
+  // Only the VELUX email and password are visible text inputs; the state stays hidden.
+  assert.equal(await page.locator('input:not([type="hidden"]):not([type="checkbox"])').count(), 2);
   const notice = page.getByRole("checkbox", { name: /VELUX-Nutzungsbedingungen/ });
   assert.equal(await notice.isChecked(), false);
   await capture("1-acceptance");
-  const submit = page.getByRole("button", { name: "Weiter zu VELUX" });
+  await page.getByLabel("VELUX E-Mail-Adresse").fill(account.email);
+  await page.getByLabel("VELUX Passwort").fill(account.password);
+  const submit = page.getByRole("button", { name: "Anmelden" });
   await submit.click();
+  // The acknowledgment is still required, so nothing is submitted and no device is read yet.
   assert(await notice.evaluate(el => el.matches(":invalid")));
   assert.deepEqual(posts, []);
-  assert.equal(providerURL, "");
+  assert.equal(reads, 0);
   await notice.check();
   await submit.click();
-  await page.getByText("Redirect").waitFor();
-  assert.deepEqual(posts, [origin]);
-  assert.equal(new URL(providerURL).origin, config.provider.issuer);
-  await page.goto(providerURL);
-  await page.getByText("Simulate approval").click();
-  await page.getByText("Redirect").waitFor();
-  assert(reviewURL && !reviewURL.includes("vendor-code"));
-  assert.equal(reads, 0);
-  await page.goto(reviewURL);
-  assert.equal(await page.getByRole("checkbox").count(), 0);
   await page.getByRole("heading", { name: "5 Geräte gefunden" }).waitFor();
+  assert.deepEqual(posts, [origin]);
   assert.equal(reads, 1);
+  assert.equal(await page.getByRole("checkbox").count(), 0);
+  assert.equal(await page.locator('input[type="password"]').count(), 0);
   assert.equal(await page.getByRole("listitem").count(), 5);
   await capture("2-devices");
   await page.setViewportSize({ width: 320, height: 480 });
   const confirm = page.getByRole("button", { name: "Konto verknüpfen" });
   const box = await confirm.boundingBox();
   assert(box && box.y > 0 && box.y + box.height < 480);
+  // Confirming submits same-origin and is redirected on to Alexa. Chromium enforces
+  // form-action across that cross-origin redirect, so the separate-origin callback must
+  // receive exactly the original state and one code.
   await confirm.click();
-  await page.getByText("Redirect").waitFor();
+  await page.getByText("Zurück zu Alexa").waitFor();
   assert.deepEqual(posts, [origin, origin]);
-  const result = new URL(destination);
-  assert.equal(result.origin + result.pathname, redirect);
-  assert.equal(result.searchParams.get("state"), params.get("state"));
-  assert(result.searchParams.has("code"));
+  assert.equal(callbacks.length, 1);
+  assert.equal(callbacks[0]!.origin + callbacks[0]!.pathname, redirect);
+  assert.equal(callbacks[0]!.searchParams.get("state"), params.get("state"));
+  assert(callbacks[0]!.searchParams.has("code") && !callbacks[0]!.searchParams.has("error"));
+
+  // Cancelling on the review page is also a cross-origin form submission: it must reach
+  // Alexa with a denial and the original state, and never a code.
+  posts.length = 0; callbacks.length = 0;
+  await submitSetup();
+  await page.getByRole("heading", { name: "5 Geräte gefunden" }).waitFor();
+  await page.getByRole("button", { name: "Abbrechen" }).click();
+  await page.getByText("Zurück zu Alexa").waitFor();
+  assert.equal(callbacks.length, 1);
+  assert.equal(callbacks[0]!.origin + callbacks[0]!.pathname, redirect);
+  assert.equal(callbacks[0]!.searchParams.get("state"), params.get("state"));
+  assert.equal(callbacks[0]!.searchParams.get("error"), "access_denied");
+  assert(!callbacks[0]!.searchParams.has("code"));
+
+  // An outage must leave only a way back to Alexa, with no credential prompt or replay.
+  posts.length = 0; callbacks.length = 0;
+  stats.error = "server_error";
+  const calls = stats.signInCalls;
+  await submitSetup();
+  await page.getByRole("heading", { name: "Anmeldung derzeit nicht möglich" }).waitFor();
+  const reload = await page.reload();
+  assert.equal(reload?.request().method(), "GET");
+  assert.equal(reload?.status(), 200);
+  assert.equal(await page.locator("form,input").count(), 0);
+  assert.equal(callbacks.length, 0);
+  await page.getByRole("link", { name: "Zurück zu Alexa" }).click();
+  await page.getByRole("heading", { name: "Zurück zu Alexa" }).waitFor();
+  assert.deepEqual(posts, [origin]);
+  assert.equal(stats.signInCalls, calls + 1);
+  assert.equal(callbacks.length, 1);
+  assert.equal(callbacks[0]!.origin + callbacks[0]!.pathname, redirect);
+  assert.deepEqual(Object.fromEntries(callbacks[0]!.searchParams),
+    { state: params.get("state"), error: "access_denied" });
 });

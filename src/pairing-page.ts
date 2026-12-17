@@ -37,10 +37,11 @@ header{color:#145c54;font-size:.95rem;font-weight:700;margin-bottom:1.65rem}
 h1{font-size:clamp(1.65rem,7.6vw,2rem);line-height:1.16;letter-spacing:-.035em;margin:.5rem 0 .65rem}
 p{color:#425963;margin:.65rem 0 1.15rem}
 a{display:block;text-align:center;padding:.75rem;color:#285561;font-weight:600;text-underline-offset:.2rem}
-input[type=text],button{font:inherit;width:100%;border-radius:.7rem;border:1px solid #97adaf;padding:.85rem}
+input[type=text],input[type=email],input[type=password],button{font:inherit;width:100%;border-radius:.7rem;border:1px solid #97adaf;padding:.85rem}
 button.secondary{border:none;background:none;text-decoration:underline;color:#285561;cursor:pointer}
 button.primary{font-weight:650;cursor:pointer;border:none}
 label{font-weight:600;display:block;margin-bottom:.4rem}input[type=text]{font-size:1.13rem;letter-spacing:.08em;margin-bottom:.95rem}
+input[type=email],input[type=password]{font-size:1.05rem;margin-bottom:.95rem}
 .notice{display:flex;align-items:flex-start;gap:.72rem;padding:.9rem;border-radius:.75rem;
 background:#fff;border:1px solid #d6e2e2;margin:0 0 1rem}
 .notice input{width:1.35rem;height:1.35rem;flex:none;accent-color:#086255;margin:.06rem 0 0;cursor:pointer}
@@ -123,16 +124,30 @@ ${actions(state, "review", "Erneut versuchen")}`}
 ${count ? `<h2>Deine VELUX Geräte</h2><ul>${devices.map(deviceRow).join("")}</ul>` : ""}`, hosted?.brand);
 }
 
-export function signInPage(brand: string, state: string, cancel: string) {
-  return page(`<h1>VELUX mit Alexa verbinden</h1>
-<p>Du meldest dich direkt bei VELUX an. Danach siehst du deine Geräte und entscheidest, ob du dein Konto mit Alexa verknüpfen möchtest.</p>
-<form action="/oauth/authorize" method="post">
+export function signInUnavailablePage(brand: string, cancel: string) {
+  return page(`<h1>Anmeldung derzeit nicht möglich</h1>
+<p role="alert">Dein Konto wurde nicht verknüpft. Bitte starte die Verknüpfung später in der Alexa-App erneut.</p>
+<a class="primary" href="${escape(cancel)}">Zurück zu Alexa</a>`, brand);
+}
+
+export function signInPage(brand: string, state: string, cancel: string, error?: "credentials") {
+  const message = error === "credentials"
+    ? "E-Mail-Adresse oder Passwort ist falsch. Bitte versuche es erneut."
+    : "";
+  return page(`<h1>Bei VELUX anmelden</h1>
+<p>Gib deine VELUX-Zugangsdaten ein. Der Skill meldet dich damit einmalig bei VELUX an und speichert dein Passwort nicht. Danach siehst du deine Geräte und entscheidest, ob du dein Konto mit Alexa verknüpfen möchtest.</p>
+${message ? `<aside role="alert">${message}</aside>` : ""}
+<form action="/oauth/authorize" method="post" autocomplete="on">
 <input type="hidden" name="state" value="${escape(state)}">
+<label for="email">VELUX E-Mail-Adresse</label>
+<input id="email" type="email" name="email" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254" required>
+<label for="password">VELUX Passwort</label>
+<input id="password" type="password" name="password" autocomplete="current-password" maxlength="256" required>
 ${notice}
-<button class="primary" type="submit">Weiter zu VELUX${icon("arrow")}</button>
+<button class="primary" type="submit">Anmelden${icon("arrow")}</button>
 </form>
 <a href="${escape(cancel)}">Abbrechen</a>
-<small>Der Skill speichert Zugriffstokens verschlüsselt. Die Gerätesteuerung ist deaktiviert.</small>`, brand);
+<small>Dein Passwort wird nur zur Anmeldung an VELUX verwendet und nicht gespeichert. Zugriffstokens werden verschlüsselt gespeichert. Die Gerätesteuerung ist deaktiviert.</small>`, brand);
 }
 
 function consentActions(state: string, proof?: string) {

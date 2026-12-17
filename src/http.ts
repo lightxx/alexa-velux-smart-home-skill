@@ -1,11 +1,15 @@
 import { Broker, InvalidGrant } from "./broker.js";
-import { equal, hash, random, row, type Flow } from "./store.js";
-import { https, type Provider } from "./provider.js";
+import { equal, hash, random, row, type Flow, type ProviderTokens } from "./store.js";
+import { https } from "./provider.js";
 import { BadRequest, browserCookie, destination, DEVICE_NOTICE, fields, returnToAlexa } from "./forms.js";
 import type { HostedConsent } from "./consent.js";
 export { DEVICE_NOTICE, escape } from "./forms.js";
 
-export type LinkProvider = Pick<Provider, "start" | "exchange"> & {
+// The hosted flow collects credentials and uses `signIn`. The private pairing
+// flow redeems an invitation and uses `exchange`. A provider supplies one of them.
+export type LinkProvider = {
+  exchange?: (query: URLSearchParams, state: string, callback: string, verifier: string) => Promise<ProviderTokens>;
+  signIn?: (username: string, password: string) => Promise<ProviderTokens>;
   homePage?: () => string;
   pairingPage?: (state: string) => string;
   review?: (state: string, code: string, expiresAt: number, invite?: string) => Promise<string | undefined>;
@@ -37,6 +41,7 @@ function fail(error: string, status = 400) {
 export class Linking {
   readonly callback: string;
   private basic: string;
+  private formAction: string;
   constructor(private config: AlexaConfig, private broker: Broker, private provider: LinkProvider,
               private consent?: HostedConsent) {
     // A provider must have exactly one review flow. Missing setup cannot silently
@@ -49,22 +54,25 @@ export class Linking {
     for (const url of config.redirects) https(url);
     this.callback = config.origin + "/oauth/callback";
     this.basic = "Basic " + Buffer.from(config.clientId + ":" + config.clientSecret).toString("base64");
+    // A form on these pages submits to this origin and is then redirected on to Alexa's
+    // callback. Browsers enforce form-action across that redirect, so the Alexa origins
+    // must be allowed or the return to Alexa after confirm or cancel is blocked.
+    this.formAction = "form-action 'self' " + [...new Set(config.redirects.map(r => new URL(r).origin))].join(" ");
   }
 
   async handle(request: Request) {
     let result: Response;
-    let providerOrigin = "";
     try {
       const url = new URL(request.url);
       if (url.origin !== this.config.origin || url.search.length > 8192) throw new BadRequest();
       if (request.method === "GET" && url.pathname === "/" && this.provider.homePage) {
         result = new Response(this.provider.homePage(), { headers: { "content-type": "text/html; charset=utf-8" } });
       } else if (request.method === "GET" && url.pathname === "/oauth/authorize") {
-        const page = await this.authorize(url.searchParams);
-        result = page.response;
-        providerOrigin = page.providerOrigin;
+        result = await this.authorize(url.searchParams);
       } else if (this.consent && request.method === "POST" && url.pathname === "/oauth/authorize") {
         result = await this.consent.accept(request, url);
+      } else if (this.consent && request.method === "GET" && url.pathname === "/oauth/unavailable") {
+        result = await this.consent.unavailable(request, url);
       } else if (this.consent && url.pathname === "/oauth/consent") {
         result = await this.consent.handle(request, url);
       } else if (request.method === "GET" && url.pathname === "/oauth/callback") {
@@ -94,11 +102,11 @@ export class Linking {
     if (result.headers.get("content-type")?.startsWith("text/html")) {
       // no-referrer makes browsers send Origin: null on a form POST. Send only the
       // origin, never the OAuth query, while still requiring an exact Origin match.
+      // Every form on these pages posts back to this origin, including the sign-in
+      // form that carries the VELUX password.
       result.headers.set("referrer-policy", "strict-origin");
-      const targets = providerOrigin ? " " + providerOrigin :
-        this.consent ? this.config.redirects.map(url => " " + new URL(url).origin).join("") : "";
       result.headers.set("content-security-policy", securityHeaders["content-security-policy"]
-        .replace("form-action 'none'", "form-action 'self'" + targets));
+        .replace("form-action 'none'", this.formAction));
     }
     return result;
   }
@@ -115,25 +123,14 @@ export class Linking {
     const id = hash(upstreamState);
     const flow: Flow = { state, redirect, challenge, browser: hash(browser), verifier };
     const sealed = await this.broker.vault.seal("flow", id, JSON.stringify(flow));
-    const data: { sealed: string; pendingUrl?: string } = { sealed };
-    let providerOrigin = "";
-    if (this.consent) {
-      // Build the authorization URL locally. The browser only gets it after acceptance.
-      const url = new URL(await this.provider.start(upstreamState, this.callback, verifier));
-      if (url.protocol !== "https:" || url.username || url.password || url.hash ||
-          url.searchParams.get("state") !== upstreamState) throw new Error("Invalid authorization URL");
-      providerOrigin = url.origin;
-      data.pendingUrl = await this.broker.vault.seal("authorization", id, url.href);
-    }
-    if (!await this.broker.store.commit({ after: row("flow", id, this.broker.now() + 600, data) }))
+    if (!await this.broker.store.commit({ after: row("flow", id, this.broker.now() + 600, { sealed }) }))
       throw new Error("Storage conflict");
     const cancel = destination(this.callback, upstreamState, "error", "access_denied");
     const body = this.consent ? this.consent.landing(upstreamState, cancel) : this.provider.pairingPage!(upstreamState);
-    const response = new Response(body, { headers: {
+    return new Response(body, { headers: {
       "content-type": "text/html; charset=utf-8",
       "set-cookie": "__Host-link=" + browser + "; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax",
     } });
-    return { response, providerOrigin };
   }
 
   private async finish(query: URLSearchParams, cookie: string, invite?: string) {
@@ -144,8 +141,9 @@ export class Linking {
     const before = await this.broker.read("flow", id);
     const flow: Flow = JSON.parse(await this.broker.vault.open("flow", id, before.data.sealed));
     if (!equal(flow.browser, hash(browser))) throw new BadRequest();
-    if (this.consent && !get("error") && (before.data.pendingUrl || before.data.notice !== DEVICE_NOTICE))
-      throw new BadRequest();
+    // A hosted provider signs in on the setup page, so its callback only carries a
+    // cancellation. A callback with a code belongs to the private pairing flow.
+    if (this.consent && !get("error")) throw new BadRequest();
     if (!get("error") && this.provider.review) {
       const page = await this.provider.review(state, get("code"), before.expiresAt, invite);
       if (page !== undefined) return new Response(page, {
@@ -155,8 +153,10 @@ export class Linking {
     if (!await this.broker.store.commit({ before })) throw new BadRequest();
     let location = destination(flow.redirect, flow.state, "error", "access_denied");
     if (!get("error")) {
+      // Only the private pairing flow redeems a code at the callback. The hosted
+      // flow signs in on the setup page, so a code here is never exchanged.
+      if (!this.provider.exchange) throw new BadRequest();
       const tokens = await this.provider.exchange(query, state, this.callback, flow.verifier);
-      if (this.consent) return this.consent.begin(flow, tokens, before.expiresAt);
       const code = await this.broker.issueCode(flow.redirect, flow.challenge, tokens);
       location = destination(flow.redirect, flow.state, "code", code);
     }

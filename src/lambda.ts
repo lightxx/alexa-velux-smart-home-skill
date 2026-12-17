@@ -15,7 +15,8 @@ import { nowSeconds } from "./store.js";
 
 export function hostedService(config: { alexa: AlexaConfig }, broker: Broker, provider: LinkProvider,
                               directory: DeviceDirectory = createVeluxDirectory()) {
-  const consent = new HostedConsent(config.alexa, broker, directory);
+  if (!provider.signIn) throw new Error("Hosted provider requires sign-in");
+  const consent = new HostedConsent(config.alexa, broker, directory, (u, p) => provider.signIn!(u, p));
   return {
     http: service(config, broker, provider, consent),
     discover: (directive: Directive) => discover(directive, broker, async (link, access) => {

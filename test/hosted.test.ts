@@ -5,7 +5,7 @@ import { DEVICE_NOTICE } from "../src/forms.js";
 import { handler, hostedService } from "../src/lambda.js";
 import { hash, random } from "../src/store.js";
 import { createVeluxDirectory } from "../src/velux-directory.js";
-import { basic, config, fixture, origin, redirect, testStore } from "./fixture.js";
+import { account, basic, config, fixture, origin, redirect, testStore } from "./fixture.js";
 
 const { store, close } = await testStore();
 after(close);
@@ -52,44 +52,31 @@ async function openForm() {
   }
   const landing = await send("/oauth/authorize?" + params);
   assert.equal(landing.status, 200);
-  assert.match(landing.body, /Weiter zu VELUX/);
+  assert.match(landing.body, /Anmelden/);
+  assert.match(landing.body, /type="password"/);
   assert.match(landing.body, /type="checkbox"[^>]+required/);
-  assert.doesNotMatch(landing.body, / checked|Testcode|alexa\/opaque|vendor\.example|password|username/i);
+  assert.doesNotMatch(landing.body, / checked|Testcode|alexa\/opaque|vendor\.example|vendor-access|s3cret/i);
   const cookie = landing.cookie.split(";")[0]!;
   const key = /name="state" value="([\w-]{43})"/.exec(landing.body)![1]!;
-  const accept = (values: Record<string, string> = { notice: DEVICE_NOTICE }, session = cookie,
+  const credentials = { email: account.email, password: account.password, notice: DEVICE_NOTICE };
+  const signIn = (values: Record<string, string> = credentials, session = cookie,
                   headers?: Record<string, string>) =>
     send(authorize, session, new URLSearchParams({ state: key, ...values }), headers);
-  const callback = (suffix = "code=vendor-code") => send("/oauth/callback?state=" + key + "&" + suffix, cookie);
-  return { accept, callback, cookie, key, landing, params, reads, routes, send, stats, verifier,
-    setRead: (next: typeof read) => { read = next; } };
-}
-
-async function start() {
-  const app = await openForm();
-  const { send, stats, params, verifier } = app;
-  const accepted = await app.accept();
-  assert.equal(accepted.status, 303);
-  const url = new URL(accepted.location);
-  assert.equal(url.origin, config.provider.issuer);
-  const upstream = url.searchParams.get("state")!;
-  stats.challenge = url.searchParams.get("code_challenge")!;
-  assert.notEqual(stats.challenge, hash(verifier));
-  assert.notEqual(upstream, params.get("state"));
-  assert.equal(upstream, app.key);
+  const callback = (suffix = "error=access_denied") => send("/oauth/callback?state=" + key + "&" + suffix, cookie);
   const token = (body: Record<string, string>, path = "/oauth/token") =>
     send(path, "", new URLSearchParams(body), { authorization: basic });
   const redeem = (code: string) => token({ code, grant_type: "authorization_code", code_verifier: verifier, redirect_uri: redirect });
-  return { ...app, upstream, redeem, token };
+  return { signIn, callback, cookie, key, landing, params, reads, routes, send, stats, verifier, token, redeem,
+    setRead: (next: typeof read) => { read = next; } };
 }
 
 async function pending() {
-  const app = await start();
-  const reply = await app.callback();
+  const app = await openForm();
+  const reply = await app.signIn();
   assert.equal(reply.status, 303);
   assert.match(reply.location, /^\/oauth\/consent\?state=[\w-]{43}$/);
   const key = new URL(reply.location, origin).searchParams.get("state")!;
-  assert.notEqual(key, app.upstream);
+  assert.notEqual(key, app.key);
   const get = () => app.send(reply.location, app.cookie);
   const post = (values: Record<string, string>, cookie = app.cookie, headers?: Record<string, string>) =>
     app.send(consent, cookie, new URLSearchParams({ state: key, ...values }), headers);
@@ -124,7 +111,9 @@ test("hosted login holds an encrypted grant until review, then discovers only op
   const { page, confirm } = await app.review();
   assert.equal(page.headers["cache-control"], "no-store");
   assert.equal(page.headers["referrer-policy"], "strict-origin");
-  assert.match(String(page.headers["content-security-policy"]), /form-action 'self' https:\/\/alexa.example/);
+  // The review page submits to this origin and is redirected on to Alexa, so form-action
+  // must allow the Alexa origin or the browser blocks the return after confirm or cancel.
+  assert.match(String(page.headers["content-security-policy"]), /form-action 'self' https:\/\/alexa\.example$/);
   assert.doesNotMatch(page.body, /type="checkbox"|Testcode|vendor-code/);
   assert.match(page.body, /2 Geräte gefunden/);
   assert.match(page.body, /&lt;Fenster&gt;/);
@@ -175,49 +164,207 @@ test("hosted login holds an encrypted grant until review, then discovers only op
   assert.equal(app.reads.length, 3);
 });
 
-test("the first page enforces one current acknowledgment before provider authorization", async () => {
+test("the setup page enforces a current acknowledgment and credentials before sign-in", async () => {
   const app = await openForm();
-  const { key, cookie, landing, accept, callback, send } = app;
+  const { key, cookie, landing, signIn, send } = app;
   assert.equal(landing.headers["referrer-policy"], "strict-origin");
-  assert.match(String(landing.headers["content-security-policy"]), /form-action 'self' https:\/\/vendor.example/);
-  assert.equal((await callback()).status, 400);
-  const pending = await store.read("flow", hash(key));
-  assert(pending?.data.pendingUrl);
-  assert.doesNotMatch(JSON.stringify(pending), /vendor\.example|opaque|code_challenge/);
-  const valid = { notice: DEVICE_NOTICE };
-  const invalid: Record<string, string>[] = [{}, { notice: "" }, { notice: "old" }, { ...valid, state: random() },
-    { ...valid, password: "discard" }, { ...valid, username: "discard" }, { ...valid, redirect_uri: redirect }];
-  for (const values of invalid) assert.equal((await accept(values)).status, 400);
-  for (const browser of ["", "__Host-link=" + random()]) assert.equal((await accept(valid, browser)).status, 400);
+  assert.match(String(landing.headers["content-security-policy"]), /form-action 'self' https:\/\/alexa\.example$/);
+  // A code at the callback belongs to the private pairing flow and is never exchanged here.
+  assert.equal((await app.callback("code=vendor-code")).status, 400);
+  const flow = await store.read("flow", hash(key));
+  assert(flow && flow.data.attempts === undefined);
+  assert.doesNotMatch(JSON.stringify(flow), /vendor\.example|opaque|code_challenge|s3cret|velux-user/);
+  const creds = { email: account.email, password: account.password, notice: DEVICE_NOTICE };
+  const invalid: Record<string, string>[] = [{}, { notice: DEVICE_NOTICE },
+    { email: account.email, password: account.password }, { email: account.email, notice: DEVICE_NOTICE },
+    { password: account.password, notice: DEVICE_NOTICE }, { ...creds, notice: "old" },
+    { ...creds, email: "has space" }, { ...creds, redirect_uri: redirect }];
+  for (const values of invalid) assert.equal((await signIn(values)).status, 400);
+  for (const browser of ["", "__Host-link=" + random()]) assert.equal((await signIn(creds, browser)).status, 400);
   for (const origin of ["null", "", "https://foreign.example"])
-    assert.equal((await accept(valid, cookie, { origin })).status, 400);
-  assert.equal((await accept(valid, cookie, { "content-type": "text/plain" })).status, 400);
-  const duplicate = new URLSearchParams({ state: key, ...valid });
+    assert.equal((await signIn(creds, cookie, { origin })).status, 400);
+  assert.equal((await signIn(creds, cookie, { "content-type": "text/plain" })).status, 400);
+  const duplicate = new URLSearchParams({ state: key, ...creds });
   duplicate.append("notice", DEVICE_NOTICE);
   assert.equal((await send(authorize, cookie, duplicate)).status, 400);
-  assert.equal((await send(authorize + "?extra=1", cookie, new URLSearchParams({ state: key, ...valid }))).status, 400);
-  const results = await Promise.all([accept(), accept()]);
-  assert.deepEqual(results.map(r => r.status).sort(), [303, 400]);
-  assert.equal(new URL(results.find(r => r.status === 303)!.location).origin, config.provider.issuer);
-  const after = await store.read("flow", hash(key));
-  assert.equal(after?.data.pendingUrl, undefined);
-  assert.equal(after?.data.notice, DEVICE_NOTICE);
-  assert.equal(after?.expiresAt, pending.expiresAt);
-  assert.equal((await accept()).status, 400);
+  assert.equal((await send(authorize + "?extra=1", cookie, new URLSearchParams({ state: key, ...creds }))).status, 400);
   assert.equal(app.stats.login, 0);
+  const results = await Promise.all([signIn(), signIn()]);
+  assert.deepEqual(results.map(r => r.status).sort(), [303, 400]);
+  assert.match(results.find(r => r.status === 303)!.location, /^\/oauth\/consent\?state=[\w-]{43}$/);
+  assert.equal(await store.read("flow", hash(key)), undefined);
+  assert.equal((await signIn()).status, 400);
+  assert.equal(app.stats.login, 1);
   assert.deepEqual(app.reads, []);
 });
 
-test("canceling or timing out at the first page never starts a provider exchange", async () => {
+test("a rejected sign-in retries up to a limit, then ends the session instead of inviting more", async () => {
+  const app = await openForm();
+  app.stats.error = "invalid_grant"; // The provider rejects the credentials.
+  // The first four rejections re-render the form so a typo can be corrected.
+  for (let i = 0; i < 4; i++) {
+    const failed = await app.signIn();
+    assert.equal(failed.status, 200);
+    assert.match(failed.body, /role="alert"/);
+    assert.match(failed.body, /type="password"/);
+    assert.doesNotMatch(failed.body, new RegExp(account.password + "|confidential|Konto verknüpfen"));
+  }
+  // The fifth rejection is the last allowed attempt: end the session, never offer a sixth form.
+  const exhausted = await app.signIn();
+  assert.equal(exhausted.status, 303);
+  const url = new URL(exhausted.location);
+  assert.equal(url.origin + url.pathname, redirect);
+  assert.equal(url.searchParams.get("error"), "access_denied");
+  assert(!url.searchParams.has("code"));
+  assert.equal(app.stats.login, 0);
+  // The session is over; a later submission is refused outright and never reaches VELUX.
+  app.stats.error = "";
+  assert.equal((await app.signIn()).status, 400);
+  assert.equal(app.stats.login, 0);
+});
+
+test("a service failure shows no credential prompt and spends no attempts", async () => {
+  const app = await openForm();
+  // A client/scope misconfiguration (400), throttling (429) and an outage (503) must all
+  // read as a service problem, not a wrong password, and must not leak the provider error.
+  for (const [error, status] of [["invalid_client", 400], ["invalid_scope", 400], ["temporarily_unavailable", 429],
+    ["server_error", 503]] as const) {
+    app.stats.error = error;
+    app.stats.status = status;
+    const outage = await app.signIn();
+    assert.equal(outage.status, 303);
+    assert.equal(outage.location, "/oauth/unavailable?state=" + app.key);
+    const result = await app.send(outage.location, app.cookie);
+    assert.equal(result.status, 200);
+    assert.match(result.body, /nicht möglich/);
+    assert.doesNotMatch(result.body, /falsch|<form|<input|Zugangsdaten|Passwort|http-equiv/i);
+    assert.match(result.body, /Zurück zu Alexa/);
+    assert.doesNotMatch(result.body, new RegExp(error + "|confidential"));
+    const flow = await store.read("flow", hash(app.key));
+    assert(flow && flow.data.attempts === undefined);
+  }
+  assert.equal(app.stats.login, 0);
+  // Once VELUX recovers, the same session signs in normally with no attempts spent.
+  app.stats.error = "";
+  app.stats.status = 0;
+  assert.equal((await app.signIn()).status, 303);
+  assert.equal(app.stats.login, 1);
+});
+
+test("the outage notice is a read-only page bound to the current browser and session", async () => {
+  const app = await openForm();
+  app.stats.error = "server_error";
+  const { location } = await app.signIn();
+  const before = await store.read("flow", hash(app.key));
+  assert.equal((await app.send(location)).status, 400);
+  assert.equal((await app.send(location, "__Host-link=" + random())).status, 400);
+  assert.equal((await app.send(location + "&extra=1", app.cookie)).status, 400);
+  assert.equal((await app.send(location, app.cookie, new URLSearchParams())).status, 404);
+  const reload = await app.send(location, app.cookie);
+  assert.equal(reload.status, 200);
+  assert.equal(reload.headers["cache-control"], "no-store");
+  assert.deepEqual(await store.read("flow", hash(app.key)), before);
+  assert.equal((await app.callback()).status, 302);
+  assert.equal((await app.send(location, app.cookie)).status, 400);
+  assert.equal(app.stats.signInCalls, 1);
+});
+
+async function holdSubmission(app: Awaited<ReturnType<typeof openForm>>) {
+  const arrived = new Promise<void>(resolve => { app.stats.onHold = resolve; });
+  let release!: () => void;
+  app.stats.hold = new Promise<void>(resolve => { release = resolve; });
+  const pending = app.signIn();
+  await arrived;
+  return { pending, release };
+}
+
+test("duplicate submissions cannot spend the last attempt or cancel a pending success", async () => {
+  for (const rejected of [0, 3, 4]) {
+    const app = await openForm();
+    app.stats.error = "invalid_grant";
+    for (let i = 0; i < rejected; i++) assert.equal((await app.signIn()).status, 200);
+    app.stats.error = "";
+    const { pending, release } = await holdSubmission(app);
+    app.stats.error = "invalid_grant";
+    const before = await store.read("flow", hash(app.key));
+    const duplicate = await app.signIn();
+    release();
+    const result = await pending;
+    assert.equal(result.status, 303);
+    assert.match(result.location, /^\/oauth\/consent\?state=[\w-]{43}$/);
+    assert.equal(app.stats.signInCalls, rejected + 1);
+    assert.equal(app.stats.login, 1);
+    assert.equal(before?.data.attempts ?? 0, rejected);
+    assert.equal(duplicate.status, 400);
+    assert.equal(duplicate.cookie, "");
+    assert.equal(duplicate.location, "");
+    assert.doesNotMatch(duplicate.body, /<form|<input/);
+    assert.equal(await store.read("flow", hash(app.key)), undefined);
+  }
+});
+
+test("a delayed outage and a duplicate preserve the last attempt and the original deadline", async () => {
+  const app = await openForm();
+  app.stats.error = "invalid_grant";
+  for (let i = 0; i < 4; i++) await app.signIn();
+  const before = await store.read("flow", hash(app.key));
+  assert.equal(before?.data.attempts, 4);
+  app.stats.error = "server_error";
+  const { pending, release } = await holdSubmission(app);
+  app.stats.time += 2;
+  app.stats.error = "invalid_grant";
+  const duplicate = await app.signIn();
+  release();
+  const outage = await pending;
+  assert.equal(outage.status, 303);
+  assert.equal(outage.location, "/oauth/unavailable?state=" + app.key);
+  const result = await app.send(outage.location, app.cookie);
+  assert.match(result.body, /nicht möglich/);
+  assert.doesNotMatch(result.body, /<input|<form|confidential/);
+  assert.equal(duplicate.status, 400);
+  assert.equal(duplicate.cookie, "");
+  assert.equal(duplicate.location, "");
+  assert.equal(app.stats.signInCalls, 5);
+  const after = await store.read("flow", hash(app.key));
+  assert.deepEqual(after?.data, before?.data);
+  assert.equal(after?.expiresAt, before?.expiresAt);
+  const rejected = await app.signIn();
+  assert.equal(new URL(rejected.location).searchParams.get("error"), "access_denied");
+  assert.equal(app.stats.signInCalls, 6);
+  assert.equal(await store.read("flow", hash(app.key)), undefined);
+});
+
+test("cancellation and expiry supersede every kind of late sign-in result", async () => {
+  for (const error of ["", "invalid_grant", "server_error"]) {
+    for (const cancel of [true, false]) {
+      const app = await openForm();
+      app.stats.error = error;
+      const { pending, release } = await holdSubmission(app);
+      if (cancel) assert.equal((await app.callback()).status, 302);
+      else app.stats.time += 600;
+      release();
+      const late = await pending;
+      assert.equal(late.status, 400);
+      assert.equal(late.location, "");
+      assert.equal(late.cookie, "");
+      assert.doesNotMatch(late.body, /<input|<form|confidential/);
+      if (cancel) assert.equal(await store.read("flow", hash(app.key)), undefined);
+      assert.equal((await app.signIn()).status, 400);
+      assert.equal(app.stats.signInCalls, 1);
+    }
+  }
+});
+
+test("canceling or timing out at the setup page never starts a sign-in", async () => {
   const app = await openForm();
   const canceled = await app.callback("error=access_denied");
   assert.equal(canceled.status, 302);
   assert.equal(new URL(canceled.location).searchParams.get("state"), app.params.get("state"));
   assert.equal(new URL(canceled.location).searchParams.get("error"), "access_denied");
-  assert.equal((await app.accept()).status, 400);
+  assert.equal((await app.signIn()).status, 400);
   const expired = await openForm();
   expired.stats.time += 600;
-  assert.equal((await expired.accept()).status, 400);
+  assert.equal((await expired.signIn()).status, 400);
   assert.equal(app.stats.login + expired.stats.login, 0);
 });
 
@@ -248,8 +395,8 @@ test("cross-origin submissions and early confirmation never read devices", async
   assert.equal(await app.record(), undefined);
 });
 
-test("cancel at provider or before preview returns Alexa state without a code or directory call", async () => {
-  const first = await start(), second = await pending();
+test("cancel at sign-in or before preview returns Alexa state without a code or directory call", async () => {
+  const first = await openForm(), second = await pending();
   for (const result of [await first.callback("error=access_denied"), await second.post(cancel)]) {
     const url = new URL(result.location);
     assert.equal(url.origin + url.pathname, redirect);

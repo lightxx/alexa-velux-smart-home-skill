@@ -22,7 +22,8 @@ export interface Flow {
 interface Records {
   invite: PriorLink;
   pairing: { prior: PriorLink; reviewed: boolean; notice: string };
-  flow: { sealed: string; pendingUrl?: string; notice?: string };
+  // Only completed rejections count. The row version identifies the sole active request.
+  flow: { sealed: string; attempts?: number; inFlight?: true };
   consent: { flow: string; sealed: string; notice: string; proofHash?: string };
   code: { redirect: string; challenge: string; link: string; sealed: string; prior?: PriorLink };
   link: { sealed: string; refreshingUntil?: number };
@@ -46,7 +47,7 @@ export interface Store {
   read<K extends Kind>(kind: K, id: string): Promise<Row<K> | undefined>;
   commit(...changes: Change[]): Promise<boolean>;
 }
-export type Purpose = "flow" | "authorization" | "consent" | "provider";
+export type Purpose = "flow" | "consent" | "provider";
 export interface Vault {
   seal(purpose: Purpose, id: string, value: string): Promise<string>;
   open(purpose: Purpose, id: string, sealed: string): Promise<string>;
