@@ -223,21 +223,25 @@ test("a rejected sign-in retries up to a limit, then ends the session instead of
   assert.equal(app.stats.login, 0);
 });
 
-test("a sign-in service failure returns the attempt and shows a neutral availability message", async () => {
+test("a service failure shows no credential prompt and spends no attempts", async () => {
   const app = await openForm();
   // A client/scope misconfiguration (400), throttling (429) and an outage (503) must all
   // read as a service problem, not a wrong password, and must not leak the provider error.
-  for (const [error, status] of [["invalid_client", 400], ["temporarily_unavailable", 429],
+  for (const [error, status] of [["invalid_client", 400], ["invalid_scope", 400], ["temporarily_unavailable", 429],
     ["server_error", 503]] as const) {
     app.stats.error = error;
     app.stats.status = status;
-    const result = await app.signIn();
+    const outage = await app.signIn();
+    assert.equal(outage.status, 303);
+    assert.equal(outage.location, "/oauth/unavailable?state=" + app.key);
+    const result = await app.send(outage.location, app.cookie);
     assert.equal(result.status, 200);
     assert.match(result.body, /nicht möglich/);
-    assert.doesNotMatch(result.body, /falsch/);
+    assert.doesNotMatch(result.body, /falsch|<form|<input|Zugangsdaten|Passwort|http-equiv/i);
+    assert.match(result.body, /Zurück zu Alexa/);
     assert.doesNotMatch(result.body, new RegExp(error + "|confidential"));
     const flow = await store.read("flow", hash(app.key));
-    assert(flow && flow.data.attempts === undefined); // the attempt was given back
+    assert(flow && flow.data.attempts === undefined);
   }
   assert.equal(app.stats.login, 0);
   // Once VELUX recovers, the same session signs in normally with no attempts spent.
@@ -247,26 +251,108 @@ test("a sign-in service failure returns the attempt and shows a neutral availabi
   assert.equal(app.stats.login, 1);
 });
 
-test("a slow successful sign-in is not discarded by a second, rejected submission", async () => {
+test("the outage notice is a read-only page bound to the current browser and session", async () => {
   const app = await openForm();
+  app.stats.error = "server_error";
+  const { location } = await app.signIn();
+  const before = await store.read("flow", hash(app.key));
+  assert.equal((await app.send(location)).status, 400);
+  assert.equal((await app.send(location, "__Host-link=" + random())).status, 400);
+  assert.equal((await app.send(location + "&extra=1", app.cookie)).status, 400);
+  assert.equal((await app.send(location, app.cookie, new URLSearchParams())).status, 404);
+  const reload = await app.send(location, app.cookie);
+  assert.equal(reload.status, 200);
+  assert.equal(reload.headers["cache-control"], "no-store");
+  assert.deepEqual(await store.read("flow", hash(app.key)), before);
+  assert.equal((await app.callback()).status, 302);
+  assert.equal((await app.send(location, app.cookie)).status, 400);
+  assert.equal(app.stats.signInCalls, 1);
+});
+
+async function holdSubmission(app: Awaited<ReturnType<typeof openForm>>) {
   const arrived = new Promise<void>(resolve => { app.stats.onHold = resolve; });
   let release!: () => void;
   app.stats.hold = new Promise<void>(resolve => { release = resolve; });
-  // The first submission reserves its attempt, reaches the provider, and is held in flight.
-  const first = app.signIn();
+  const pending = app.signIn();
   await arrived;
-  // A second submission arrives while the first is still pending and is rejected.
+  return { pending, release };
+}
+
+test("duplicate submissions cannot spend the last attempt or cancel a pending success", async () => {
+  for (const rejected of [0, 3, 4]) {
+    const app = await openForm();
+    app.stats.error = "invalid_grant";
+    for (let i = 0; i < rejected; i++) assert.equal((await app.signIn()).status, 200);
+    app.stats.error = "";
+    const { pending, release } = await holdSubmission(app);
+    app.stats.error = "invalid_grant";
+    const before = await store.read("flow", hash(app.key));
+    const duplicate = await app.signIn();
+    release();
+    const result = await pending;
+    assert.equal(result.status, 303);
+    assert.match(result.location, /^\/oauth\/consent\?state=[\w-]{43}$/);
+    assert.equal(app.stats.signInCalls, rejected + 1);
+    assert.equal(app.stats.login, 1);
+    assert.equal(before?.data.attempts ?? 0, rejected);
+    assert.equal(duplicate.status, 400);
+    assert.equal(duplicate.cookie, "");
+    assert.equal(duplicate.location, "");
+    assert.doesNotMatch(duplicate.body, /<form|<input/);
+    assert.equal(await store.read("flow", hash(app.key)), undefined);
+  }
+});
+
+test("a delayed outage and a duplicate preserve the last attempt and the original deadline", async () => {
+  const app = await openForm();
   app.stats.error = "invalid_grant";
-  const second = await app.signIn();
-  assert.equal(second.status, 200);
-  assert.match(second.body, /role="alert"/);
-  // Releasing the first sign-in must still open the review, not fail with a consumed flow.
+  for (let i = 0; i < 4; i++) await app.signIn();
+  const before = await store.read("flow", hash(app.key));
+  assert.equal(before?.data.attempts, 4);
+  app.stats.error = "server_error";
+  const { pending, release } = await holdSubmission(app);
+  app.stats.time += 2;
+  app.stats.error = "invalid_grant";
+  const duplicate = await app.signIn();
   release();
-  const result = await first;
-  assert.equal(result.status, 303);
-  assert.match(result.location, /^\/oauth\/consent\?state=[\w-]{43}$/);
-  assert.equal(app.stats.login, 1);
+  const outage = await pending;
+  assert.equal(outage.status, 303);
+  assert.equal(outage.location, "/oauth/unavailable?state=" + app.key);
+  const result = await app.send(outage.location, app.cookie);
+  assert.match(result.body, /nicht möglich/);
+  assert.doesNotMatch(result.body, /<input|<form|confidential/);
+  assert.equal(duplicate.status, 400);
+  assert.equal(duplicate.cookie, "");
+  assert.equal(duplicate.location, "");
+  assert.equal(app.stats.signInCalls, 5);
+  const after = await store.read("flow", hash(app.key));
+  assert.deepEqual(after?.data, before?.data);
+  assert.equal(after?.expiresAt, before?.expiresAt);
+  const rejected = await app.signIn();
+  assert.equal(new URL(rejected.location).searchParams.get("error"), "access_denied");
+  assert.equal(app.stats.signInCalls, 6);
   assert.equal(await store.read("flow", hash(app.key)), undefined);
+});
+
+test("cancellation and expiry supersede every kind of late sign-in result", async () => {
+  for (const error of ["", "invalid_grant", "server_error"]) {
+    for (const cancel of [true, false]) {
+      const app = await openForm();
+      app.stats.error = error;
+      const { pending, release } = await holdSubmission(app);
+      if (cancel) assert.equal((await app.callback()).status, 302);
+      else app.stats.time += 600;
+      release();
+      const late = await pending;
+      assert.equal(late.status, 400);
+      assert.equal(late.location, "");
+      assert.equal(late.cookie, "");
+      assert.doesNotMatch(late.body, /<input|<form|confidential/);
+      if (cancel) assert.equal(await store.read("flow", hash(app.key)), undefined);
+      assert.equal((await app.signIn()).status, 400);
+      assert.equal(app.stats.signInCalls, 1);
+    }
+  }
 });
 
 test("canceling or timing out at the setup page never starts a sign-in", async () => {

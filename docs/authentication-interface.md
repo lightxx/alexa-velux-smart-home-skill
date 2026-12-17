@@ -106,8 +106,10 @@ of logs.
 | Event | Service behavior |
 | --- | --- |
 | User cancels on the setup page | **Abbrechen** returns through the callback with Alexa's original state and `error=access_denied`. No sign-in is attempted. |
-| Provider rejects the credentials | `Provider.signIn` throws [`SignInRejected`](../src/provider.ts). The page shows the form again with an error, up to five attempts per session, then returns `access_denied` to Alexa. The provider's message is never shown. |
-| Temporary sign-in failure | Any other `signIn` error returns a generic unavailable response. The session is not consumed and no partial grant is kept. |
+| Another submission arrives while one is pending | The service rejects the duplicate without contacting the provider, changing the attempt count, clearing the browser cookie or returning a denial to Alexa. |
+| Provider rejects the credentials | Each [`SignInRejected`](../src/provider.ts) counts once. The first four rejections show a generic error. The fifth ends the session and returns `access_denied` to Alexa. |
+| Temporary sign-in failure | The session keeps its original attempt count and deadline. The outage page contains no form and offers **Zurück zu Alexa** to cancel. No credentials or partial grant are retained. |
+| Cancellation or expiry while a request is pending | A late response cannot reopen the session, display a retry form or create a review. If the process stops mid-request, the session stays reserved until cancellation or expiry. |
 | Provider rejects refresh with `invalid_grant` | `Provider.refresh` throws [`Relink`](../src/provider.ts). The broker removes the link and requires a fresh authorization. Use this same error for an unusable renewed grant. |
 | Temporary provider failure during refresh | Throw an error other than `Relink`. The broker releases its refresh lock, retains the encrypted grant and reports temporary unavailability. |
 | Device API returns HTTP 401 or 403 | The reader throws `InvalidGrant`. Preview offers retry or cancellation. Discovery reports `INVALID_AUTHORIZATION_CREDENTIAL`. The read alone leaves the stored link in place. |
@@ -132,7 +134,8 @@ Changing the example below does not change the live site's routing.
 | Route | Caller and purpose |
 | --- | --- |
 | `GET /oauth/authorize` | Configure this authorization URL in Alexa. The request must include the Alexa client ID, exact allowlisted redirect URI, state, `response_type=code`, `scope=devices` and S256 PKCE challenge. |
-| `POST /oauth/authorize` | The setup page submits its opaque state, the current notice version and the VELUX email and password. The service validates them, signs in to the provider server-side, and returns a 303 redirect to the device review. |
+| `POST /oauth/authorize` | The service validates the setup form. Success redirects to device review. A service failure redirects to the outage notice. |
+| `GET /oauth/unavailable` | Shows a read-only notice bound to the original browser and session. Reloading this page never repeats the form submission. |
 | `GET /oauth/callback` | The setup page's **Abbrechen** link returns here with the session state and `error=access_denied`. The hosted flow redeems no code at this route; it is also the private pairing flow's review entry. |
 | `GET /oauth/consent` | Read the authorized account's devices and render the preview or retry page. |
 | `POST /oauth/consent` | Confirm the latest successful preview or cancel the pending link. |
@@ -191,12 +194,12 @@ private configuration.
    fields, then signs in to the provider's token endpoint with the credentials.
    **Abbrechen** works without entering credentials and returns `access_denied`
    to Alexa.
-3. **Sign in with the provider.** The server signs in server-side with the
-   submitted credentials, counts the attempt against a per-session limit, and
-   discards the password. A rejected password re-renders the form. On success it
-   consumes the session and redirects to a new review URL that expires at the
-   original deadline or 60 seconds before provider access expires, whichever
-   comes first.
+3. **Sign in with the provider.** A conditional write reserves the session for
+   one request across Lambda instances. Only the request holding that record
+   version can complete the attempt. The service discards the password and
+   counts only explicit rejections. Success consumes the session and redirects
+   to a new review URL that expires at the original deadline or 60 seconds
+   before provider access expires, whichever comes first.
 4. **Review and confirm.** The preview loads automatically. The user can retry
    a failed or gateway-free read without signing in again while the session
    is valid. Each preview replaces the previous confirmation value. Only a
@@ -257,11 +260,13 @@ npm run test:browser
   refresh with and without rotation, concurrency, outages and revocation.
   A fresh broker reads the original encrypted grant and two rotations using
   the same store and test encryption key.
-- [Hosted linking tests](../test/hosted.test.ts) exercise preview, cancellation,
-  confirmation and discovery against memory and DynamoDB Local.
+- [Hosted linking tests](../test/hosted.test.ts) exercise overlaps at the retry limit,
+  outages, cancellation, expiry, preview, confirmation and discovery against memory
+  and DynamoDB Local.
   [Directory tests](../test/velux-directory.test.ts) compare both readers.
-- [Mobile browser tests](../test/phone.ts) use Chrome or `CHROME_BIN` and stop
-  at the Alexa redirect. The hosted previews are
+- [Mobile browser tests](../test/phone.ts) use Chrome or `CHROME_BIN` and OpenSSL.
+  The hosted test follows confirmation, cancellation and outage returns to a
+  separate local HTTPS origin simulating Alexa. The hosted previews are
   `.local/hosted-flow/1-acceptance.png` and `.local/hosted-flow/2-devices.png`.
 
 The separate [staging check](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/3)

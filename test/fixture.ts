@@ -34,7 +34,7 @@ export async function testStore() {
 }
 
 export function fixture(store: Store) {
-  const stats = { login: 0, refresh: 0, time: nowSeconds(), error: "", status: 0, rotate: true,
+  const stats = { signInCalls: 0, login: 0, refresh: 0, time: nowSeconds(), error: "", status: 0, rotate: true,
     refreshValue: "vendor-refresh-" + random(), access: "vendor-access-" + random(),
     hold: undefined as Promise<void> | undefined, onHold: undefined as (() => void) | undefined };
   const initial = stats.refreshValue;
@@ -46,14 +46,16 @@ export function fixture(store: Store) {
     assert.equal(body.get("client_secret"), config.provider.clientSecret);
     const status = stats.status || (stats.error === "invalid_grant" ? 400 : 503);
     if (body.get("grant_type") === "password") {
+      stats.signInCalls++;
       // The setup page sends the VELUX credentials to the token endpoint once.
       assert.equal(body.get("username"), account.email);
       assert.equal(body.get("password"), account.password);
       assert.equal(body.get("scope"), config.provider.scope);
-      if (stats.error) return Response.json({ error: stats.error, error_description: "confidential" }, { status });
-      stats.login++;
-      // One-shot gate so a test can hold a successful sign-in in flight behind a later one.
+      // Capture the planned result before the test lets another request arrive.
+      const error = stats.error;
       if (stats.hold) { const held = stats.hold; stats.hold = undefined; stats.onHold?.(); await held; }
+      if (error) return Response.json({ error, error_description: "confidential" }, { status });
+      stats.login++;
     } else {
       assert.equal(body.get("grant_type"), "refresh_token");
       assert.equal(body.get("refresh_token"), stats.refreshValue);

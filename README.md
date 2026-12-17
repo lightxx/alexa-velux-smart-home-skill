@@ -17,8 +17,9 @@ or desktop helper. **Your VELUX password is sent once to VELUX to sign in and is
    Check the box to allow the skill to read your device list, enter your VELUX email and password,
    then select **Anmelden**. You can also cancel before signing in.
 2. **Sign in with the provider.** The service signs in to VELUX server-side with your credentials,
-   keeps the resulting provider tokens on the server, and discards your password. A wrong password
-   shows the form again, up to a few attempts.
+   keeps the resulting provider tokens on the server, and discards your password. The fifth
+   rejection ends the session. Overlapping submissions and service outages cost no extra
+   attempts. During an outage, **Zurück zu Alexa** lets you leave without entering anything again.
 3. **Review your devices.** The [review page](src/consent.ts) automatically loads the device list.
    If the lookup fails or finds no gateway, you can retry or cancel. A successful preview with
    a gateway lets you select **Konto verknüpfen** to confirm the link.
@@ -41,7 +42,8 @@ KMS-encrypted grants in DynamoDB.
 ## What has been verified
 
 **Automated tests** simulate Alexa and the provider. The [hosted flow tests](test/hosted.test.ts)
-cover consent, preview, cancellation, and gateway discovery. The [broker tests](test/auth.test.ts)
+cover duplicate submissions, outages, consent, preview, cancellation, and gateway discovery.
+The [broker tests](test/auth.test.ts)
 check that concurrent requests share a refresh and that a fresh broker can read rotated tokens
 from encrypted storage.
 
@@ -67,8 +69,9 @@ npm run verify
 
 `npm run verify` runs the suite in memory (`npm test`) and against DynamoDB Local
 (`npm run test:dynamo`). For the separate [mobile browser tests](test/phone.ts), install
-Chrome or set `CHROME_BIN` to a compatible browser executable. The tests use simulated
-accounts and stop at the Alexa redirect.
+Chrome or set `CHROME_BIN` to a compatible browser executable. The hosted test uses OpenSSL
+to create a temporary certificate and follows redirects to a simulated Alexa callback on
+the same computer. All accounts are synthetic.
 
 ```sh
 npm run test:browser

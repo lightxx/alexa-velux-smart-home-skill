@@ -71,6 +71,8 @@ export class Linking {
         result = await this.authorize(url.searchParams);
       } else if (this.consent && request.method === "POST" && url.pathname === "/oauth/authorize") {
         result = await this.consent.accept(request, url);
+      } else if (this.consent && request.method === "GET" && url.pathname === "/oauth/unavailable") {
+        result = await this.consent.unavailable(request, url);
       } else if (this.consent && url.pathname === "/oauth/consent") {
         result = await this.consent.handle(request, url);
       } else if (request.method === "GET" && url.pathname === "/oauth/callback") {

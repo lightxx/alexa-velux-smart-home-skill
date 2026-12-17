@@ -124,12 +124,16 @@ ${actions(state, "review", "Erneut versuchen")}`}
 ${count ? `<h2>Deine VELUX Geräte</h2><ul>${devices.map(deviceRow).join("")}</ul>` : ""}`, hosted?.brand);
 }
 
-export function signInPage(brand: string, state: string, cancel: string, error?: "credentials" | "unavailable") {
+export function signInUnavailablePage(brand: string, cancel: string) {
+  return page(`<h1>Anmeldung derzeit nicht möglich</h1>
+<p role="alert">Dein Konto wurde nicht verknüpft. Bitte starte die Verknüpfung später in der Alexa-App erneut.</p>
+<a class="primary" href="${escape(cancel)}">Zurück zu Alexa</a>`, brand);
+}
+
+export function signInPage(brand: string, state: string, cancel: string, error?: "credentials") {
   const message = error === "credentials"
     ? "E-Mail-Adresse oder Passwort ist falsch. Bitte versuche es erneut."
-    : error === "unavailable"
-      ? "Die Anmeldung bei VELUX ist gerade nicht möglich. Bitte versuche es später erneut."
-      : "";
+    : "";
   return page(`<h1>Bei VELUX anmelden</h1>
 <p>Gib deine VELUX-Zugangsdaten ein. Der Skill meldet dich damit einmalig bei VELUX an und speichert dein Passwort nicht. Danach siehst du deine Geräte und entscheidest, ob du dein Konto mit Alexa verknüpfen möchtest.</p>
 ${message ? `<aside role="alert">${message}</aside>` : ""}

@@ -10,7 +10,7 @@ import { DevelopmentPairing } from "../src/pairing.js";
 import { hash, row } from "../src/store.js";
 import { createServer, type Server } from "node:https";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
@@ -119,6 +119,7 @@ test("Alexa setup requires the checkbox before sign-in and confirms above the de
   // and a stand-in Alexa callback from one local TLS server on two real origins, and map
   // both hostnames onto it so the browser performs genuine cross-origin navigation.
   const certDir = mkdtempSync(join(tmpdir(), "velux-tls-"));
+  t.after(() => rmSync(certDir, { recursive: true, force: true }));
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-days", "2", "-nodes",
     "-keyout", join(certDir, "key.pem"), "-out", join(certDir, "cert.pem"),
     "-subj", "/CN=link.example", "-addext", "subjectAltName=DNS:link.example,DNS:alexa.example"],
@@ -166,14 +167,12 @@ test("Alexa setup requires the checkbox before sign-in and confirms above the de
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     await page.screenshot({ path: ".local/hosted-flow/" + name + ".png", fullPage: true });
   };
-  const signIn = async () => {
+  const submitSetup = async () => {
     await page.goto(origin + "/oauth/authorize?" + params);
     await page.getByLabel("VELUX E-Mail-Adresse").fill(account.email);
     await page.getByLabel("VELUX Passwort").fill(account.password);
     await page.getByRole("checkbox", { name: /VELUX-Nutzungsbedingungen/ }).check();
     await page.getByRole("button", { name: "Anmelden" }).click();
-    // The browser follows the sign-in 303 to the review page on its own (same origin).
-    await page.getByRole("heading", { name: "5 Geräte gefunden" }).waitFor();
   };
 
   await page.goto(origin + "/oauth/authorize?" + params);
@@ -217,7 +216,8 @@ test("Alexa setup requires the checkbox before sign-in and confirms above the de
   // Cancelling on the review page is also a cross-origin form submission: it must reach
   // Alexa with a denial and the original state, and never a code.
   posts.length = 0; callbacks.length = 0;
-  await signIn();
+  await submitSetup();
+  await page.getByRole("heading", { name: "5 Geräte gefunden" }).waitFor();
   await page.getByRole("button", { name: "Abbrechen" }).click();
   await page.getByText("Zurück zu Alexa").waitFor();
   assert.equal(callbacks.length, 1);
@@ -225,4 +225,24 @@ test("Alexa setup requires the checkbox before sign-in and confirms above the de
   assert.equal(callbacks[0]!.searchParams.get("state"), params.get("state"));
   assert.equal(callbacks[0]!.searchParams.get("error"), "access_denied");
   assert(!callbacks[0]!.searchParams.has("code"));
+
+  // An outage must leave only a way back to Alexa, with no credential prompt or replay.
+  posts.length = 0; callbacks.length = 0;
+  stats.error = "server_error";
+  const calls = stats.signInCalls;
+  await submitSetup();
+  await page.getByRole("heading", { name: "Anmeldung derzeit nicht möglich" }).waitFor();
+  const reload = await page.reload();
+  assert.equal(reload?.request().method(), "GET");
+  assert.equal(reload?.status(), 200);
+  assert.equal(await page.locator("form,input").count(), 0);
+  assert.equal(callbacks.length, 0);
+  await page.getByRole("link", { name: "Zurück zu Alexa" }).click();
+  await page.getByRole("heading", { name: "Zurück zu Alexa" }).waitFor();
+  assert.deepEqual(posts, [origin]);
+  assert.equal(stats.signInCalls, calls + 1);
+  assert.equal(callbacks.length, 1);
+  assert.equal(callbacks[0]!.origin + callbacks[0]!.pathname, redirect);
+  assert.deepEqual(Object.fromEntries(callbacks[0]!.searchParams),
+    { state: params.get("state"), error: "access_denied" });
 });
