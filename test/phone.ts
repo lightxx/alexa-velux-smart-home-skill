@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { chromium } from "playwright-core";
 import { account, config, fixture, origin, redirect } from "./fixture.js";
 import { MemoryStore } from "./local.js";
@@ -37,7 +37,7 @@ test("mobile form keeps its origin and shows the consent action before a long de
   const browser = await chromium.launch(process.env.CHROME_BIN ?
     { executablePath: process.env.CHROME_BIN } : { channel: "chrome" });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 320, height: 480 }, isMobile: true, hasTouch: true });
+  const page = await browser.newPage({ locale: "de-AT", viewport: { width: 320, height: 480 }, isMobile: true, hasTouch: true });
   page.setDefaultTimeout(5000);
   const posts: string[] = [];
   let destination = "";
@@ -92,7 +92,22 @@ test("mobile form keeps its origin and shows the consent action before a long de
   assert.equal(result.searchParams.get("state"), params.get("state"));
   assert(result.searchParams.has("code"));
 });
-test("Alexa setup requires the checkbox before sign-in and confirms above the device list", async t => {
+
+for (const locale of ["de-AT", "en-US"] as const) {
+  test(locale + " setup requires the checkbox and confirms above the device list", t => hostedSetup(t, locale));
+}
+
+async function hostedSetup(t: TestContext, locale: "de-AT" | "en-US") {
+  const en = locale === "en-US";
+  const labels = en ? {
+    email: "VELUX email address", password: "VELUX password", terms: /VELUX terms of use/, submit: "Sign in",
+    devices: "5 devices found", link: "Link account", cancel: "Cancel",
+    unavailable: "Sign-in is temporarily unavailable", back: "Back to Alexa",
+  } : {
+    email: "VELUX E-Mail-Adresse", password: "VELUX Passwort", terms: /VELUX-Nutzungsbedingungen/, submit: "Anmelden",
+    devices: "5 Geräte gefunden", link: "Konto verknüpfen", cancel: "Abbrechen",
+    unavailable: "Anmeldung derzeit nicht möglich", back: "Zurück zu Alexa",
+  };
   const { broker, provider, params, stats } = fixture(new MemoryStore());
   const alexa = { ...config.alexa, brand: "VELUX Verbindungstest" };
   let reads = 0;
@@ -160,30 +175,36 @@ test("Alexa setup requires the checkbox before sign-in and confirms above the de
       "--proxy-server=direct://"],
   });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 },
+  const page = await browser.newPage({ locale, viewport: { width: 390, height: 844 },
     isMobile: true, hasTouch: true, ignoreHTTPSErrors: true });
   page.setDefaultTimeout(5000);
   const capture = async (name: string) => {
-    assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-    await page.screenshot({ path: ".local/hosted-flow/" + name + ".png", fullPage: true });
+    assert.equal(await page.locator("html").getAttribute("lang"), locale.slice(0, 2));
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      const background = await page.locator("body").evaluate(el => getComputedStyle(el).backgroundColor);
+      assert.equal(background, colorScheme === "light" ? "rgb(244, 247, 247)" : "rgb(13, 25, 30)");
+      await page.screenshot({ path: `.local/hosted-flow/${locale}-${colorScheme}-${name}.png`, fullPage: true });
+    }
   };
   const submitSetup = async () => {
     await page.goto(origin + "/oauth/authorize?" + params);
-    await page.getByLabel("VELUX E-Mail-Adresse").fill(account.email);
-    await page.getByLabel("VELUX Passwort").fill(account.password);
-    await page.getByRole("checkbox", { name: /VELUX-Nutzungsbedingungen/ }).check();
-    await page.getByRole("button", { name: "Anmelden" }).click();
+    await page.getByLabel(labels.email).fill(account.email);
+    await page.getByLabel(labels.password).fill(account.password);
+    await page.getByRole("checkbox", { name: labels.terms }).check();
+    await page.getByRole("button", { name: labels.submit }).click();
   };
 
   await page.goto(origin + "/oauth/authorize?" + params);
   // Only the VELUX email and password are visible text inputs; the state stays hidden.
   assert.equal(await page.locator('input:not([type="hidden"]):not([type="checkbox"])').count(), 2);
-  const notice = page.getByRole("checkbox", { name: /VELUX-Nutzungsbedingungen/ });
+  const notice = page.getByRole("checkbox", { name: labels.terms });
   assert.equal(await notice.isChecked(), false);
   await capture("1-acceptance");
-  await page.getByLabel("VELUX E-Mail-Adresse").fill(account.email);
-  await page.getByLabel("VELUX Passwort").fill(account.password);
-  const submit = page.getByRole("button", { name: "Anmelden" });
+  await page.getByLabel(labels.email).fill(account.email);
+  await page.getByLabel(labels.password).fill(account.password);
+  const submit = page.getByRole("button", { name: labels.submit });
   await submit.click();
   // The acknowledgment is still required, so nothing is submitted and no device is read yet.
   assert(await notice.evaluate(el => el.matches(":invalid")));
@@ -191,7 +212,7 @@ test("Alexa setup requires the checkbox before sign-in and confirms above the de
   assert.equal(reads, 0);
   await notice.check();
   await submit.click();
-  await page.getByRole("heading", { name: "5 Geräte gefunden" }).waitFor();
+  await page.getByRole("heading", { name: labels.devices }).waitFor();
   assert.deepEqual(posts, [origin]);
   assert.equal(reads, 1);
   assert.equal(await page.getByRole("checkbox").count(), 0);
@@ -199,7 +220,7 @@ test("Alexa setup requires the checkbox before sign-in and confirms above the de
   assert.equal(await page.getByRole("listitem").count(), 5);
   await capture("2-devices");
   await page.setViewportSize({ width: 320, height: 480 });
-  const confirm = page.getByRole("button", { name: "Konto verknüpfen" });
+  const confirm = page.getByRole("button", { name: labels.link });
   const box = await confirm.boundingBox();
   assert(box && box.y > 0 && box.y + box.height < 480);
   // Confirming submits same-origin and is redirected on to Alexa. Chromium enforces
@@ -217,8 +238,8 @@ test("Alexa setup requires the checkbox before sign-in and confirms above the de
   // Alexa with a denial and the original state, and never a code.
   posts.length = 0; callbacks.length = 0;
   await submitSetup();
-  await page.getByRole("heading", { name: "5 Geräte gefunden" }).waitFor();
-  await page.getByRole("button", { name: "Abbrechen" }).click();
+  await page.getByRole("heading", { name: labels.devices }).waitFor();
+  await page.getByRole("button", { name: labels.cancel }).click();
   await page.getByText("Zurück zu Alexa").waitFor();
   assert.equal(callbacks.length, 1);
   assert.equal(callbacks[0]!.origin + callbacks[0]!.pathname, redirect);
@@ -231,13 +252,13 @@ test("Alexa setup requires the checkbox before sign-in and confirms above the de
   stats.error = "server_error";
   const calls = stats.signInCalls;
   await submitSetup();
-  await page.getByRole("heading", { name: "Anmeldung derzeit nicht möglich" }).waitFor();
+  await page.getByRole("heading", { name: labels.unavailable }).waitFor();
   const reload = await page.reload();
   assert.equal(reload?.request().method(), "GET");
   assert.equal(reload?.status(), 200);
   assert.equal(await page.locator("form,input").count(), 0);
   assert.equal(callbacks.length, 0);
-  await page.getByRole("link", { name: "Zurück zu Alexa" }).click();
+  await page.getByRole("link", { name: labels.back }).click();
   await page.getByRole("heading", { name: "Zurück zu Alexa" }).waitFor();
   assert.deepEqual(posts, [origin]);
   assert.equal(stats.signInCalls, calls + 1);
@@ -245,4 +266,4 @@ test("Alexa setup requires the checkbox before sign-in and confirms above the de
   assert.equal(callbacks[0]!.origin + callbacks[0]!.pathname, redirect);
   assert.deepEqual(Object.fromEntries(callbacks[0]!.searchParams),
     { state: params.get("state"), error: "access_denied" });
-});
+}

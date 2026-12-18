@@ -6,7 +6,7 @@ type Room = { id: string; name?: string; module_ids?: string[] };
 export type Device = {
   name: string;
   room: string;
-  home: string;
+  home: string | number; // Keep unnamed homes as ordinals until the page is localized.
   kind: "Gateway" | "Raumklimasensor" | "Abwesenheitsschalter" | "Dachfenster" |
     "Rollladen" | "Rollo" | "Markise" | "Antrieb" | "VELUX Gerät";
 };
@@ -79,7 +79,7 @@ export function parseHomesData(payload: unknown): DirectoryEntry[] {
     const rooms = home.rooms === undefined ? [] : home.rooms;
     if (!Array.isArray(modules) || !modules.every(validModule) ||
         !Array.isArray(rooms) || !rooms.every(validRoom)) throw new Error("Invalid inventory");
-    const homeName = homes.length > 1 ? label(home.name) || "Zuhause " + (i + 1) : "";
+    const homeName = homes.length > 1 ? label(home.name) || (i + 1) : "";
     for (const m of modules) {
       if (!/^NX[A-Z]$/.test(m.type) || seen.has(m.id)) continue;
       seen.add(m.id);
@@ -105,7 +105,7 @@ export function projectInventory(entries: readonly DirectoryEntry[]) {
   }
   const display = (value: string) => ids.has(value.trim()) ? "" : label(value);
   const devices: Device[] = entries.map(({ name, kind, room, home }) =>
-    ({ name: display(name), kind, room: display(room), home: display(home) }));
+    ({ name: display(name), kind, room: display(room), home: typeof home === "number" ? home : display(home) }));
   return { devices, gatewayIds: [...ids] };
 }
 

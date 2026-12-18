@@ -9,21 +9,37 @@ on its German setup page. This single-use invitation can reconnect an already au
 account. A live test verified device retrieval for that account. Unlinking the private
 skill won't switch it to the hosted sign-in flow.
 
+## Website languages and themes
+
+The setup pages share one set of [Mustache templates](src/web) and one
+[stylesheet](src/web/style.css). They follow the browser’s light or dark mode.
+The server selects English or German from each request’s `Accept-Language`
+preferences, including regional tags such as `de-AT` and `en-GB`. English is
+the fallback. Both languages use the same URLs and form fields.
+
+Edit the [English](src/web/locales/en.json) and [German](src/web/locales/de.json)
+messages together. [Rosetta and Intl.PluralRules](src/web/i18n.ts) handle
+substitutions and counts. Device types and generated home labels are translated.
+Names that users assign to homes, rooms and devices stay as entered.
+[Page rendering](src/pairing-page.ts) supplies data to the templates. Use
+escaped Mustache fields for all values. The build embeds the templates and
+CSS in each Lambda bundle, so the browser needs no scripts or extra asset requests.
+
 ## How first-time account linking works
 
 The [standard Lambda](src/lambda.ts) implements first-time sign-in on **the skill's own setup
-page**. This flow has been tested with synthetic accounts and a simulated provider. Deployment
-and live verification in the Alexa app are still pending.
+page**. This flow has been tested with synthetic accounts and a simulated provider. The hosted stack
+is deployed to staging. End-to-end verification in the Alexa app is still pending.
 
-1. **Consent.** Alexa opens the German setup page at `GET /oauth/authorize`. The user allows
-   the device lookup and submits their VELUX email and password with **Anmelden**.
+1. **Consent.** Alexa opens the localized setup page at `GET /oauth/authorize`. The user allows
+   the device lookup and submits their VELUX email and password with **Sign in** or **Anmelden**.
 2. **Sign-in.** The skill's [provider client](src/provider.ts) exchanges the credentials for
    tokens on the server. The service discards the password without storing it or sending it
    to Alexa. The fifth rejected sign-in ends the session. Overlapping submissions and service
-   outages cost no extra attempts. During an outage, **Zurück zu Alexa** returns to Alexa.
+   outages cost no extra attempts. During an outage, **Back to Alexa** or **Zurück zu Alexa** returns to Alexa.
 3. **Device review.** The [review page](src/consent.ts) automatically loads the device list.
    If the lookup fails or finds no gateway, the page offers retry or cancellation. A successful
-   preview with a gateway enables **Konto verknüpfen** to confirm the link.
+   preview with a gateway enables **Link account** or **Konto verknüpfen** to confirm the link.
 4. **Return to Alexa.** Alexa redeems a single-use code at `POST /oauth/token` using PKCE.
    It receives a one-hour access token and a separate refresh token. The provider tokens
    stay on the server.

@@ -1,0 +1,272 @@
+:root {
+  color-scheme: light dark;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #f4f7f7;
+  color: #102e39;
+  font:
+    1rem/1.45 system-ui,
+    sans-serif;
+}
+main {
+  max-width: 31rem;
+  margin: auto;
+  padding: 1.55rem clamp(1rem, 5.5vw, 1.8rem) 2rem;
+  overflow-wrap: anywhere;
+}
+header,
+.status,
+.primary,
+li,
+.tile {
+  display: flex;
+  align-items: center;
+  gap: 0.56rem;
+}
+svg {
+  width: 1.35rem;
+  height: 1.35rem;
+  flex: none;
+}
+header {
+  color: #145c54;
+  font-size: 0.95rem;
+  font-weight: 700;
+  margin-bottom: 1.65rem;
+}
+.status {
+  color: #126253;
+  font-size: 0.875rem;
+  font-weight: 600;
+  gap: 0.4rem;
+}
+.status svg {
+  border-radius: 50%;
+  padding: 0.15rem;
+  color: #fff;
+  background: #157c64;
+  width: 1.15rem;
+  height: 1.15rem;
+  stroke-width: 3;
+}
+h1 {
+  font-size: clamp(1.65rem, 7.6vw, 2rem);
+  line-height: 1.16;
+  letter-spacing: -0.035em;
+  margin: 0.5rem 0 0.65rem;
+}
+p {
+  color: #425963;
+  margin: 0.65rem 0 1.15rem;
+}
+a {
+  display: block;
+  text-align: center;
+  padding: 0.75rem;
+  color: #285561;
+  font-weight: 600;
+  text-underline-offset: 0.2rem;
+}
+input.field,
+button {
+  font: inherit;
+  width: 100%;
+  border-radius: 0.7rem;
+  border: 1px solid #97adaf;
+  padding: 0.85rem;
+}
+button.secondary {
+  border: none;
+  background: none;
+  text-decoration: underline;
+  color: #285561;
+  cursor: pointer;
+}
+button.primary {
+  font-weight: 650;
+  cursor: pointer;
+  border: none;
+}
+label {
+  font-weight: 600;
+  display: block;
+  margin-bottom: 0.4rem;
+}
+input.field {
+  font-size: 1.05rem;
+  margin-bottom: 0.95rem;
+}
+input[type="text"] {
+  font-size: 1.13rem;
+  letter-spacing: 0.08em;
+}
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.72rem;
+  padding: 0.9rem;
+  border-radius: 0.75rem;
+  background: #fff;
+  border: 1px solid #d6e2e2;
+  margin: 0 0 1rem;
+}
+.notice input {
+  width: 1.35rem;
+  height: 1.35rem;
+  flex: none;
+  accent-color: #086255;
+  margin: 0.06rem 0 0;
+  cursor: pointer;
+}
+.notice label {
+  font-size: 0.94rem;
+  font-weight: 450;
+  cursor: pointer;
+}
+.notice a {
+  display: inline;
+  padding: 0;
+  font-size: 0.86rem;
+}
+:focus-visible {
+  outline: 3px solid #286bc3;
+  outline-offset: 3px;
+}
+.primary {
+  justify-content: center;
+  gap: 0.7rem;
+  min-height: 3.25rem;
+  text-decoration: none;
+  background: #086255;
+  color: #fff;
+  border-radius: 0.8rem;
+}
+.primary:active,
+.primary:hover {
+  background: #064c43;
+}
+aside {
+  background: #fff0d3;
+  color: #754d12;
+  padding: 0.8rem;
+  border-radius: 0.65rem;
+  margin: 1rem 0;
+}
+small {
+  display: block;
+  color: #506470;
+  font-size: 0.85rem;
+}
+h2 {
+  font-size: 1rem;
+  margin: 1rem 0 0.65rem;
+}
+ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  background: white;
+  border-radius: 1rem;
+  border: 1px solid #dfe8e8;
+}
+li {
+  padding: 0.88rem 1rem;
+  gap: 0.85rem;
+}
+li + li {
+  border-top: 1px solid #e8eeee;
+}
+.tile {
+  width: 2.55rem;
+  height: 2.55rem;
+  background: #e6f4f0;
+  border-radius: 0.75rem;
+  justify-content: center;
+  flex: none;
+  color: #106659;
+}
+.hub {
+  background: #e8f1fb;
+  color: #23578b;
+}
+.sensor,
+.switch {
+  background: #fcf1dd;
+  color: #895315;
+}
+b {
+  font-weight: 620;
+}
+li small {
+  margin-top: 0.1rem;
+}
+@media (prefers-color-scheme: dark) {
+  body {
+    background: #0d191e;
+    color: #edf6f7;
+  }
+  header,
+  .status {
+    color: #81dfca;
+  }
+  p {
+    color: #bdcfd6;
+  }
+  small {
+    color: #a7bdc6;
+  }
+  a,
+  button.secondary {
+    color: #b5dce8;
+  }
+  input.field {
+    background: #182a32;
+    color: inherit;
+    border-color: #78939d;
+  }
+  input::placeholder {
+    color: #a7bdc6;
+    opacity: 1;
+  }
+  .notice,
+  ul {
+    background: #17272e;
+    border-color: #354b54;
+  }
+  .notice input {
+    accent-color: #67dbc3;
+  }
+  :focus-visible {
+    outline-color: #89bdff;
+  }
+  .primary,
+  .status svg {
+    background: #67dbc3;
+    color: #062d27;
+  }
+  .primary:active,
+  .primary:hover {
+    background: #8be8d5;
+  }
+  li + li {
+    border-color: #30444c;
+  }
+  .tile {
+    background: #153c37;
+    color: #81dfca;
+  }
+  .hub {
+    background: #1b3550;
+    color: #9dceff;
+  }
+  aside,
+  .sensor,
+  .switch {
+    background: #403220;
+    color: #ffd492;
+  }
+}

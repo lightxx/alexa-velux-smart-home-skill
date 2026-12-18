@@ -1,11 +1,10 @@
 // Development only. Creates an inert function until the ASK redirects are known.
-import { build } from "esbuild";
+import { bundle as bundleHandler } from "./bundle.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 
 const bootstrap = process.argv.includes("--bootstrap");
 const zipFile = bootstrap ? "exports.handler=async()=>({statusCode:503})" :
-  (await build({ entryPoints: ["src/development.ts"], platform: "node", target: "node24",
-    bundle: true, minify: true, format: "cjs", external: ["@aws-sdk/*"], write: false })).outputFiles[0].text;
+  await bundleHandler("src/development.ts", { inline: true });
 
 const ref = Ref => ({ Ref });
 const attr = (resource, field = "Arn") => ({ "Fn::GetAtt": [resource, field] });

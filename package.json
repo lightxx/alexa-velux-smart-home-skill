@@ -8,7 +8,7 @@
   "scripts": {
     "test:browser": "npm run build && node --test dist/test/phone.js",
     "test:live": "npm run build && node dist/test/live.js",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && esbuild src/web/templates.ts --bundle --platform=node --format=esm --loader:.html=text --loader:.css=text --outfile=dist/src/web/templates.js",
     "test": "npm run build && node --test dist/test/*.test.js",
     "test:dynamo": "npm run build && node scripts/test-dynamo.mjs",
     "verify": "npm test && npm run test:dynamo"
@@ -19,10 +19,13 @@
     "@aws-sdk/client-lambda": "3.1192.0",
     "@aws-sdk/client-secrets-manager": "3.1192.0",
     "@aws-sdk/lib-dynamodb": "3.1192.0",
-    "oauth4webapi": "3.8.9"
+    "mustache": "4.2.0",
+    "oauth4webapi": "3.8.9",
+    "rosetta": "1.1.0"
   },
   "devDependencies": {
     "@types/aws-lambda": "8.10.165",
+    "@types/mustache": "4.2.6",
     "@types/node": "24.19.5",
     "esbuild": "0.28.2",
     "playwright-core": "1.62.1",

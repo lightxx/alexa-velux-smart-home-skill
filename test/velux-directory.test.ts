@@ -40,8 +40,8 @@ test("the default hosted reader uses the same fixed homesdata request and displa
     { kind: "Gateway", name: "Basis", room: "", home: "Nord" },
     { kind: "Rollo", name: "Rollo", room: "Küche", home: "Nord" },
     { kind: "Raumklimasensor", name: "", room: "", home: "Nord" },
-    { kind: "Gateway", name: "", room: "", home: "Zuhause 2" },
-    { kind: "Dachfenster", name: "Fenster", room: "", home: "Zuhause 2" },
+    { kind: "Gateway", name: "", room: "", home: 2 },
+    { kind: "Dachfenster", name: "Fenster", room: "", home: 2 },
   ]);
 });
 

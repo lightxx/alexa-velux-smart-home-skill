@@ -1,0 +1,15 @@
+<h1>{{t.signInTitle}}</h1>
+<p>{{t.signInHelp}}</p>
+{{#invalid}}<aside role="alert">{{t.signInError}}</aside>{{/invalid}}
+<form action="/oauth/authorize" method="post" autocomplete="on">
+  <input type="hidden" name="state" value="{{state}}">
+  <label for="email">{{t.email}}</label>
+  <input class="field" id="email" type="email" name="email" autocomplete="username" inputmode="email"
+         autocapitalize="none" spellcheck="false" maxlength="254" required>
+  <label for="password">{{t.password}}</label>
+  <input class="field" id="password" type="password" name="password" autocomplete="current-password" maxlength="256" required>
+  {{>notice}}
+  <button class="primary" type="submit">{{t.signIn}}{{#icons.arrow}}{{>icon}}{{/icons.arrow}}</button>
+</form>
+<a href="{{cancel}}">{{t.cancel}}</a>
+<small>{{t.signInFooter}}</small>

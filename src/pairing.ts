@@ -3,6 +3,7 @@ import { hash, row, type Store, type Clock, type Vault, type ProviderTokens, typ
 import { inventory } from "./inventory.js";
 import { codePage, reviewPage, homePage } from "./pairing-page.js";
 import { InvalidGrant } from "./broker.js";
+import type { Language } from "./web/i18n.js";
 import { DEVICE_NOTICE } from "./http.js";
 
 export class DevelopmentPairing {
@@ -21,17 +22,17 @@ export class DevelopmentPairing {
     return { ...pair, prior };
   }
 
-  async review(state: string, code: string, expiresAt: number, invite?: string) {
+  async review(language: Language, state: string, code: string, expiresAt: number, invite?: string) {
     if (!["review", "confirm"].includes(code)) throw new InvalidGrant();
     const id = hash(state);
     let entry = await this.store.read("pairing", id);
     if (!entry) {
-      if (invite === undefined) return codePage(state);
+      if (invite === undefined) return codePage(language, state);
       const digits = invite.replaceAll(" ", "");
       const ticket = /^[0-9]{16}$/.test(digits) && await this.store.read("invite", hash(digits));
-      if (!ticket || ticket.expiresAt <= this.now()) return codePage(state, true);
+      if (!ticket || ticket.expiresAt <= this.now()) return codePage(language, state, true);
       const after = row("pairing", id, expiresAt, { prior: ticket.data, reviewed: false, notice: DEVICE_NOTICE });
-      if (!await this.store.commit({ before: ticket }, { after })) return codePage(state, true);
+      if (!await this.store.commit({ before: ticket }, { after })) return codePage(language, state, true);
       entry = after;
     }
     if (entry.expiresAt <= this.now() || entry.data.notice !== DEVICE_NOTICE) throw new InvalidGrant();
@@ -41,7 +42,7 @@ export class DevelopmentPairing {
       const { access } = await this.tokens(entry.data.prior);
       result = await this.read(access);
     } catch {
-      return reviewPage(state);
+      return reviewPage(language, state);
     }
     const { devices, gatewayIds } = result;
     if (entry.expiresAt <= this.now()) throw new InvalidGrant();
@@ -51,7 +52,7 @@ export class DevelopmentPairing {
       if (!await this.store.commit({ before: entry, after })) throw new InvalidGrant();
     }
     console.info("dev.review", devices.length, gatewayIds.length);
-    return reviewPage(state, devices);
+    return reviewPage(language, state, devices);
   }
 
   async exchange(query: URLSearchParams, state: string) {
