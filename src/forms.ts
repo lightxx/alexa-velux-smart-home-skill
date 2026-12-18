@@ -1,9 +1,6 @@
 // Change this value when the scope or wording of the device notice changes.
 export const DEVICE_NOTICE = "device-list-v1";
 
-export const escape = (v: string) => v.replaceAll("&", "&amp;").replaceAll('"', "&quot;")
-  .replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-
 export class BadRequest extends Error {}
 export function fields(params: URLSearchParams) {
   const found = new Set<string>();

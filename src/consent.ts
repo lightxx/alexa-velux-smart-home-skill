@@ -1,5 +1,6 @@
 import { Broker, InvalidGrant } from "./broker.js";
 import { BadRequest, browserCookie, destination, DEVICE_NOTICE, fields, returnToAlexa } from "./forms.js";
+import type { Language } from "./web/i18n.js";
 import type { AlexaConfig } from "./http.js";
 import { SignInRejected } from "./provider.js";
 import { retryPage, reviewPage, signInPage, signInUnavailablePage } from "./pairing-page.js";
@@ -37,8 +38,8 @@ export class HostedConsent {
   constructor(private config: AlexaConfig, private broker: Broker, private directory: DeviceDirectory,
               private signIn: SignIn) {}
 
-  landing(state: string, cancel: string) {
-    return signInPage(this.config.brand, state, cancel);
+  landing(language: Language, state: string, cancel: string) {
+    return signInPage(language, this.config.brand, state, cancel);
   }
 
   private async session(request: Request, params: URLSearchParams) {
@@ -51,13 +52,13 @@ export class HostedConsent {
     return { key, id, before, flow, cancel };
   }
 
-  async unavailable(request: Request, url: URL) {
+  async unavailable(language: Language, request: Request, url: URL) {
     if (url.searchParams.size !== 1) throw new BadRequest();
     const { cancel } = await this.session(request, url.searchParams);
-    return html(signInUnavailablePage(this.config.brand, cancel));
+    return html(signInUnavailablePage(language, this.config.brand, cancel));
   }
 
-  async accept(request: Request, url: URL) {
+  async accept(language: Language, request: Request, url: URL) {
     const params = await submission(request, url, this.config.origin, 1024);
     if (params.size !== 4 || params.get("notice") !== DEVICE_NOTICE) throw new BadRequest();
     const email = (params.get("email") ?? "").trim();
@@ -91,7 +92,7 @@ export class HostedConsent {
       const data = rejected ? { ...before.data, attempts: used + 1 } : before.data;
       const after = row("flow", id, before.expiresAt, data);
       if (!await this.broker.store.commit({ before: reserved, after })) throw new InvalidGrant();
-      if (rejected) return html(signInPage(this.config.brand, key, cancel, "credentials"));
+      if (rejected) return html(signInPage(language, this.config.brand, key, cancel, "credentials"));
       // Reloading the notice must never resubmit a sensitive POST.
       return new Response(null, { status: 303, headers: { location: "/oauth/unavailable?state=" + key } });
     }
@@ -114,7 +115,7 @@ export class HostedConsent {
     return new Response(null, { status: 303, headers: { location: "/oauth/consent?state=" + key } });
   }
 
-  async handle(request: Request, url: URL) {
+  async handle(language: Language, request: Request, url: URL) {
     const preview = request.method === "GET";
     const params = preview ? url.searchParams : await submission(request, url, this.config.origin);
     const { key, browser, id } = browserSession(request, params);
@@ -149,7 +150,7 @@ export class HostedConsent {
     });
     if (before.expiresAt <= this.broker.now() || !await this.broker.store.commit({ before, after }))
       throw new InvalidGrant();
-    if (!result || !proof) return html(retryPage(this.config.brand, key, result ? "empty" : "unavailable"));
-    return html(reviewPage(key, result.devices, { brand: this.config.brand, proof }));
+    if (!result || !proof) return html(retryPage(language, this.config.brand, key, result ? "empty" : "unavailable"));
+    return html(reviewPage(language, key, result.devices, { brand: this.config.brand, proof }));
   }
 }

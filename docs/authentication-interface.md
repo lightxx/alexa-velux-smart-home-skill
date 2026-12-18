@@ -1,7 +1,7 @@
 # Authentication interface for Alexa account linking
 
-Alexa opens the skill's German setup page at
-`https://velux.t-h.cc/oauth/authorize` with its account-linking parameters.
+Alexa opens the skill's [localized setup page](../README.md#website-languages-and-themes) at
+`<origin>/oauth/authorize` with its account-linking parameters.
 The page asks for permission to read the device list and collects the VELUX
 email and password. **Anmelden** signs in to VELUX server-side with those
 credentials and then displays the devices with **Konto verknüpfen** above the
@@ -46,7 +46,7 @@ No new token database or device client is needed.
 | [`test/fixture.ts`](../test/fixture.ts) | Simulates the provider. Update its request checks and synthetic responses alongside any protocol change. |
 | [`test/auth.test.ts`](../test/auth.test.ts) | Add regression cases for changed grant behavior, rotation, expiry and permanent or temporary errors. |
 | [`src/lambda.ts`](../src/lambda.ts) | Creates the provider from the secret, passes it to the broker and supplies it to the HTTP service. Only constructor or dependency changes need wiring here. |
-| [`src/pairing-page.ts`](../src/pairing-page.ts) and [`src/forms.ts`](../src/forms.ts) | Existing German setup, device review, cancellation and notice version. If the notice wording or scope changes, update `DEVICE_NOTICE` with it. |
+| [Templates and translations](../src/web), [page data](../src/pairing-page.ts) and [form definitions](../src/forms.ts) | Shared English and German setup, device review, cancellation and notice version. If the notice wording or scope changes, update `DEVICE_NOTICE` with it. |
 | [`src/http.ts`](../src/http.ts) and [`src/consent.ts`](../src/consent.ts) | Alexa request validation, the sign-in form submission, the per-session attempt limit, preview and final confirmation. No changes needed for a provider that matches the contract below. |
 | [`src/store.ts`](../src/store.ts), [`src/aws.ts`](../src/aws.ts) and [`src/broker.ts`](../src/broker.ts) | Existing grant type, KMS encryption, DynamoDB transactions, renewal and revocation. These stay independent of the provider's wire format. |
 | [`test/hosted.test.ts`](../test/hosted.test.ts) and [`test/phone.ts`](../test/phone.ts) | Exercise the HTTP flow and mobile screens. Run both after any provider change. |
@@ -201,7 +201,7 @@ private configuration.
    the device provider use distinct OAuth registrations and tokens; Alexa's
    own `authorization_code` exchange keeps its PKCE challenge. The service binds
    the ten-minute flow to the secure, HTTP-only `__Host-link` cookie.
-2. **Enter credentials or cancel.** The [German setup form](../src/pairing-page.ts)
+2. **Enter credentials or cancel.** The [setup form](../src/web/sign-in.html)
    starts with an unchecked acknowledgment and a link to
    [section 13.2 of the Austrian VELUX ACTIVE terms](https://www.velux.at/rechtliche-informationen/active-nutzungsbedingungen),
    plus VELUX email and password fields. **Anmelden** requires the current

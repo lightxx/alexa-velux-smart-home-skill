@@ -49,8 +49,9 @@ async function inviteFixture() {
   const origin = config.alexa.origin;
   const verifier = random();
   params.set("code_challenge", hash(verifier));
+  const language = { "accept-language": "de-AT" };
   const open = async () => {
-    const page = await linking.handle(new Request(origin + "/oauth/authorize?" + params));
+    const page = await linking.handle(new Request(origin + "/oauth/authorize?" + params, { headers: language }));
     assert.equal(page.headers.get("referrer-policy"), "strict-origin");
     const cookie = page.headers.get("set-cookie")!.split(";")[0]!;
     const html = await page.text();
@@ -59,13 +60,13 @@ async function inviteFixture() {
     assert.equal((html.match(/<input /g) ?? []).length, 3);
     assert.match(html, /VELUX-Nutzungsbedingungen/);
     const form = (body: URLSearchParams, override = {}) => linking.handle(new Request(origin + "/oauth/callback", {
-      method: "POST", headers: { cookie, origin, "content-type": "application/x-www-form-urlencoded", ...override },
+      method: "POST", headers: { cookie, origin, ...language, "content-type": "application/x-www-form-urlencoded", ...override },
       body,
     }));
     const submit = (invite = digits, override = {}, extra = {}) =>
       form(new URLSearchParams({ state, invite, notice: DEVICE_NOTICE, ...extra }), override);
     const visit = (action = "code=confirm") => linking.handle(new Request(
-      origin + "/oauth/callback?state=" + state + "&" + action, { headers: { cookie } }));
+      origin + "/oauth/callback?state=" + state + "&" + action, { headers: { cookie, ...language } }));
     return { submit, visit, form, state };
   };
   return { old, digits, broker, stats, result, verifier, open, ...await open() };

@@ -3,16 +3,17 @@ import { equal, hash, random, row, type Flow, type ProviderTokens } from "./stor
 import { https } from "./provider.js";
 import { BadRequest, browserCookie, destination, DEVICE_NOTICE, fields, returnToAlexa } from "./forms.js";
 import type { HostedConsent } from "./consent.js";
-export { DEVICE_NOTICE, escape } from "./forms.js";
+import { languageFor, type Language } from "./web/i18n.js";
+export { DEVICE_NOTICE } from "./forms.js";
 
 // The hosted flow collects credentials and uses `signIn`. The private pairing
 // flow redeems an invitation and uses `exchange`. A provider supplies one of them.
 export type LinkProvider = {
   exchange?: (query: URLSearchParams, state: string, callback: string, verifier: string) => Promise<ProviderTokens>;
   signIn?: (username: string, password: string) => Promise<ProviderTokens>;
-  homePage?: () => string;
-  pairingPage?: (state: string) => string;
-  review?: (state: string, code: string, expiresAt: number, invite?: string) => Promise<string | undefined>;
+  homePage?: (language: Language) => string;
+  pairingPage?: (language: Language, state: string) => string;
+  review?: (language: Language, state: string, code: string, expiresAt: number, invite?: string) => Promise<string | undefined>;
 };
 
 export interface AlexaConfig {
@@ -61,22 +62,23 @@ export class Linking {
   }
 
   async handle(request: Request) {
+    const language = languageFor(request.headers.get("accept-language"));
     let result: Response;
     try {
       const url = new URL(request.url);
       if (url.origin !== this.config.origin || url.search.length > 8192) throw new BadRequest();
       if (request.method === "GET" && url.pathname === "/" && this.provider.homePage) {
-        result = new Response(this.provider.homePage(), { headers: { "content-type": "text/html; charset=utf-8" } });
+        result = new Response(this.provider.homePage(language), { headers: { "content-type": "text/html; charset=utf-8" } });
       } else if (request.method === "GET" && url.pathname === "/oauth/authorize") {
-        result = await this.authorize(url.searchParams);
+        result = await this.authorize(language, url.searchParams);
       } else if (this.consent && request.method === "POST" && url.pathname === "/oauth/authorize") {
-        result = await this.consent.accept(request, url);
+        result = await this.consent.accept(language, request, url);
       } else if (this.consent && request.method === "GET" && url.pathname === "/oauth/unavailable") {
-        result = await this.consent.unavailable(request, url);
+        result = await this.consent.unavailable(language, request, url);
       } else if (this.consent && url.pathname === "/oauth/consent") {
-        result = await this.consent.handle(request, url);
+        result = await this.consent.handle(language, request, url);
       } else if (request.method === "GET" && url.pathname === "/oauth/callback") {
-        result = await this.finish(url.searchParams, request.headers.get("cookie") ?? "");
+        result = await this.finish(language, url.searchParams, request.headers.get("cookie") ?? "");
       } else if (request.method === "POST" && url.pathname === "/oauth/callback" && this.provider.review) {
         if (url.search || request.headers.get("origin") !== this.config.origin ||
             request.headers.get("content-type")?.split(";")[0] !== "application/x-www-form-urlencoded")
@@ -87,7 +89,7 @@ export class Linking {
         const get = fields(params);
         if (params.size !== 3 || !params.has("invite") || get("notice") !== DEVICE_NOTICE)
           throw new BadRequest();
-        result = await this.finish(new URLSearchParams({ state: get("state"), code: "review" }),
+        result = await this.finish(language, new URLSearchParams({ state: get("state"), code: "review" }),
           request.headers.get("cookie") ?? "", get("invite"));
       } else if (request.method === "POST" && ["/oauth/token", "/oauth/revoke"].includes(url.pathname)) {
         if (url.search) throw new BadRequest();
@@ -104,6 +106,8 @@ export class Linking {
       // origin, never the OAuth query, while still requiring an exact Origin match.
       // Every form on these pages posts back to this origin, including the sign-in
       // form that carries the VELUX password.
+      result.headers.set("content-language", language);
+      result.headers.append("vary", "Accept-Language");
       result.headers.set("referrer-policy", "strict-origin");
       result.headers.set("content-security-policy", securityHeaders["content-security-policy"]
         .replace("form-action 'none'", this.formAction));
@@ -111,7 +115,7 @@ export class Linking {
     return result;
   }
 
-  private async authorize(query: URLSearchParams) {
+  private async authorize(language: Language, query: URLSearchParams) {
     const get = fields(query);
     const redirect = get("redirect_uri"), state = get("state"), challenge = get("code_challenge");
     if (get("client_id") !== this.config.clientId || !this.config.redirects.includes(redirect) ||
@@ -126,14 +130,15 @@ export class Linking {
     if (!await this.broker.store.commit({ after: row("flow", id, this.broker.now() + 600, { sealed }) }))
       throw new Error("Storage conflict");
     const cancel = destination(this.callback, upstreamState, "error", "access_denied");
-    const body = this.consent ? this.consent.landing(upstreamState, cancel) : this.provider.pairingPage!(upstreamState);
+    const body = this.consent ? this.consent.landing(language, upstreamState, cancel)
+      : this.provider.pairingPage!(language, upstreamState);
     return new Response(body, { headers: {
       "content-type": "text/html; charset=utf-8",
       "set-cookie": "__Host-link=" + browser + "; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax",
     } });
   }
 
-  private async finish(query: URLSearchParams, cookie: string, invite?: string) {
+  private async finish(language: Language, query: URLSearchParams, cookie: string, invite?: string) {
     const get = fields(query);
     const state = get("state"), browser = browserCookie(cookie);
     if (!browser || !/^[\w-]{43}$/.test(state) || !!get("error") === !!get("code")) throw new BadRequest();
@@ -145,7 +150,7 @@ export class Linking {
     // cancellation. A callback with a code belongs to the private pairing flow.
     if (this.consent && !get("error")) throw new BadRequest();
     if (!get("error") && this.provider.review) {
-      const page = await this.provider.review(state, get("code"), before.expiresAt, invite);
+      const page = await this.provider.review(language, state, get("code"), before.expiresAt, invite);
       if (page !== undefined) return new Response(page, {
         headers: { "content-type": "text/html; charset=utf-8" },
       });

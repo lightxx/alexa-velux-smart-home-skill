@@ -16,17 +16,16 @@
 // invitation skill, the hosted flow needs no Python refresh function: it
 // renews provider tokens in process.
 //
-// The real handler bundle (44 KB) does not fit CloudFormation's 50 KB inline
+// The real handler bundle does not fit CloudFormation's 50 KB inline
 // limit, so the template ships an inert placeholder and this script also writes
 // a deployment zip. scripts/hosted-deploy.sh creates or updates the stack and
 // then pushes the zip with `aws lambda update-function-code`. Re-running the
 // CloudFormation deploy never reverts the code, because the template's inline
 // placeholder is byte-for-byte identical every time.
-import { build } from "esbuild";
+import { bundle as bundleHandler } from "./bundle.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 
-const bundle = (await build({ entryPoints: ["src/lambda.ts"], platform: "node", target: "node24",
-  bundle: true, minify: true, format: "cjs", external: ["@aws-sdk/*"], write: false })).outputFiles[0].text;
+const bundle = await bundleHandler("src/lambda.ts");
 
 // A stored (uncompressed) single-file zip. Keeps the script free of any archiver
 // dependency; AWS Lambda accepts the stored method.

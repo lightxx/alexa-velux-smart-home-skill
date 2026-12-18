@@ -40,7 +40,8 @@ async function openForm() {
     const url = new URL(path, origin);
     const result = await routes.http({
       version: "2.0", routeKey: "$default",
-      headers: { host: url.host, origin, "content-type": "application/x-www-form-urlencoded", ...headers },
+      headers: { host: url.host, origin, "accept-language": "de-AT",
+        "content-type": "application/x-www-form-urlencoded", ...headers },
       requestContext: { http: { method: body ? "POST" : "GET", path: url.pathname, protocol: "HTTP/2",
         sourceIp: "127.0.0.1", userAgent: "test" }, accountId: "test", apiId: "test", domainName: url.host,
         domainPrefix: "link", routeKey: "$default", requestId: "test", stage: "$default", time: "test", timeEpoch: 0 },

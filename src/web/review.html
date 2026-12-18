@@ -1,0 +1,43 @@
+{{#signedIn}}
+<div class="status">{{#icons.check}}{{>icon}}{{/icons.check}}{{t.signedIn}}</div>
+{{/signedIn}}
+<h1>{{heading}}</h1>
+{{#message}}<p>{{message}}</p>{{/message}}
+{{#warning}}<aside role="alert">{{warning}}</aside>{{/warning}}
+{{#retry}}<p>{{t.notLinked}}</p>{{/retry}}
+
+{{#hosted}}
+  {{#proof}}
+  <form method="post" action="/oauth/consent">
+    <input type="hidden" name="state" value="{{state}}">
+    <input type="hidden" name="proof" value="{{proof}}">
+    <button class="primary" type="submit" name="action" value="confirm">{{t.link}}{{#icons.arrow}}{{>icon}}{{/icons.arrow}}</button>
+  </form>
+  {{/proof}}
+  {{^proof}}
+  <a class="primary" href="/oauth/consent?state={{state}}">{{t.retry}}{{#icons.arrow}}{{>icon}}{{/icons.arrow}}</a>
+  {{/proof}}
+  <form method="post" action="/oauth/consent">
+    <input type="hidden" name="state" value="{{state}}">
+    <button class="secondary" type="submit" name="action" value="cancel">{{t.cancel}}</button>
+  </form>
+{{/hosted}}
+{{^hosted}}
+  <a class="primary" href="/oauth/callback?state={{state}}&amp;code={{action}}">{{label}}{{#icons.arrow}}{{>icon}}{{/icons.arrow}}</a>
+  <a href="/oauth/callback?state={{state}}&amp;error=access_denied">{{t.cancel}}</a>
+{{/hosted}}
+
+{{#hasDevices}}
+<h2>{{t.listTitle}}</h2>
+<ul>
+  {{#devices}}
+  <li>
+    <span class="tile {{tile}}">{{#path}}{{>icon}}{{/path}}</span>
+    <div>
+      <b dir="auto">{{title}}</b>
+      {{#detail}}<small>{{detail}}</small>{{/detail}}
+    </div>
+  </li>
+  {{/devices}}
+</ul>
+{{/hasDevices}}
