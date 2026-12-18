@@ -72,14 +72,23 @@ const role = (group, grants) => resource("IAM::Role", {
     Statement: [allow(["logs:CreateLogStream", "logs:PutLogEvents"], attr(group)), ...grants] } }],
 });
 const name = "velux-linking";
+const skillPattern = "amzn1[.]ask[.]skill[.][a-f0-9-]{36}";
+const alexaPermission = parameter => resource("Lambda::Permission", {
+  FunctionName: ref("Link"), Action: "lambda:InvokeFunction",
+  Principal: "alexa-connectedhome.amazon.com", EventSourceToken: ref(parameter),
+});
 const template = {
   AWSTemplateFormatVersion: "2010-09-09",
   Parameters: {
-    SkillId: { Type: "String", AllowedPattern: "amzn1[.]ask[.]skill[.][a-f0-9-]{36}" },
+    SkillId: { Type: "String", AllowedPattern: skillPattern },
+    AdditionalSkillId: { Type: "String", Default: "", AllowedPattern: "^(" + skillPattern + ")?$" },
     Hostname: { Type: "String", Default: "", AllowedPattern: "^([a-z0-9.-]+)?$" },
     CertificateArn: { Type: "String", Default: "" },
   },
-  Conditions: { CustomDomain: { "Fn::Not": [{ "Fn::Equals": [ref("Hostname"), ""] }] } },
+  Conditions: {
+    CustomDomain: { "Fn::Not": [{ "Fn::Equals": [ref("Hostname"), ""] }] },
+    AdditionalSkill: { "Fn::Not": [{ "Fn::Equals": [ref("AdditionalSkillId"), ""] }] },
+  },
   Resources: {
     Records: resource("DynamoDB::Table", {
       BillingMode: "PAY_PER_REQUEST", AttributeDefinitions: [{ AttributeName: "pk", AttributeType: "S" }],
@@ -121,8 +130,8 @@ const template = {
         LINKING_SECRET_ARN: ref("Secret"),
       } },
     }),
-    AlexaPermission: resource("Lambda::Permission", { FunctionName: ref("Link"), Action: "lambda:InvokeFunction",
-      Principal: "alexa-connectedhome.amazon.com", EventSourceToken: ref("SkillId") }),
+    AlexaPermission: alexaPermission("SkillId"),
+    AdditionalAlexaPermission: { Condition: "AdditionalSkill", ...alexaPermission("AdditionalSkillId") },
     ApiPermission: resource("Lambda::Permission", { FunctionName: ref("Link"), Action: "lambda:InvokeFunction",
       Principal: "apigateway.amazonaws.com", SourceArn: sub("arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/*/oauth/*") }),
     Integration: resource("ApiGatewayV2::Integration", { ApiId: ref("Api"), IntegrationType: "AWS_PROXY",

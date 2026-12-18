@@ -11,6 +11,12 @@
   <form method="post" action="/oauth/consent">
     <input type="hidden" name="state" value="{{state}}">
     <input type="hidden" name="proof" value="{{proof}}">
+    {{#scenes}}
+    <div class="notice">
+      <input id="scenes" type="checkbox" name="scenes" value="{{scenes}}" autocomplete="off">
+      <label for="scenes">{{t.sceneConsent}}</label>
+    </div>
+    {{/scenes}}
     <button class="primary" type="submit" name="action" value="confirm">{{t.link}}{{#icons.arrow}}{{>icon}}{{/icons.arrow}}</button>
   </form>
   {{/proof}}

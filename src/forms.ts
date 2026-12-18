@@ -1,5 +1,5 @@
 // Change this value when the scope or wording of the device notice changes.
-export const DEVICE_NOTICE = "device-list-v2";
+export const DEVICE_NOTICE = "device-list-v3";
 
 export class BadRequest extends Error {}
 export function fields(params: URLSearchParams) {

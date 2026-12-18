@@ -196,7 +196,7 @@ test("discovery returns only an opaque gateway identifier and never moves a devi
     assert.equal(options?.redirect, "error");
     assert.equal(new Headers(options?.headers).get("authorization"), "Bearer " + stats.access);
     return Response.json({ body: { homes: [{ modules: [{ id: "private-hub", type: "NXG" },
-      { id: "private-shutter", type: "NXO" }] }] } });
+      { id: "private-shutter", type: "NXO", velux_type: "shutter" }] }] } });
   });
   const header = { namespace: "Alexa.Discovery", name: "Discover", payloadVersion: "3" };
   const payload = { scope: { type: "BearerToken", token: grant.access_token } };
@@ -322,7 +322,7 @@ test("fresh brokers can read the original and rotated provider grant from encryp
     for (const secret of [initial, stats.access, stats.refreshValue, alexa.access_token, alexa.refresh_token])
       assert(!JSON.stringify(saved).includes(secret));
     assert.deepEqual(JSON.parse(await vault.open("provider", id, saved.data.sealed)), {
-      access: stats.access, refresh: stats.refreshValue, expires: stats.time + 10800,
+      access: stats.access, refresh: stats.refreshValue, expires: stats.time + 10800, language: "en",
     });
   }
 });

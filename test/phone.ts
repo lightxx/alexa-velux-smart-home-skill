@@ -152,9 +152,9 @@ async function hostedSetup(t: TestContext, locale: "de-AT" | "en-US") {
       { type: "NXS", id: "sensor", name: "Sensor" },
       { type: "NXO", id: "blind", velux_type: "blind", name: "Verdunkelung" },
     ];
-    return Response.json({ body: { homes: [{ rooms, modules }] } });
+    return Response.json({ body: { homes: [{ id: "home", timezone: "Europe/Vienna", rooms, modules }] } });
   });
-  const consent = new HostedConsent(alexa, broker, directory, (u, p) => provider.signIn(u, p));
+  const consent = new HostedConsent(alexa, broker, directory, (u, p) => provider.signIn(u, p), true);
   const app = new Linking(alexa, broker, provider, consent);
   // A real browser enforces form-action across the redirect back to Alexa. Serve the skill
   // and a stand-in Alexa callback from one local TLS server on two real origins, and map
@@ -244,10 +244,13 @@ async function hostedSetup(t: TestContext, locale: "de-AT" | "en-US") {
   await page.getByRole("heading", { name: labels.devices }).waitFor();
   assert.deepEqual(posts, [origin]);
   assert.equal(reads, 1);
-  assert.equal(await page.getByRole("checkbox").count(), 0);
+  const scenes = page.getByRole("checkbox", { name: en ? /Good morning.*Good night.*windows/ : /Guten Morgen.*Gute Nacht.*Fenster/ });
+  assert.equal(await scenes.isChecked(), false);
+  assert.equal(await scenes.evaluate(el => el.hasAttribute("required")), false);
   assert.equal(await page.locator('input[type="password"]').count(), 0);
   assert.equal(await page.getByRole("listitem").count(), 5);
   await capture("2-devices");
+  await scenes.check();
   await page.setViewportSize({ width: 320, height: 480 });
   const confirm = page.getByRole("button", { name: labels.link });
   const box = await confirm.boundingBox();

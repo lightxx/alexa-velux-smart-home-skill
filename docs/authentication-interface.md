@@ -129,7 +129,7 @@ of logs.
 | Flow | Entry point | Status |
 | --- | --- | --- |
 | Private German development skill | [Development Lambda](../src/development.ts) | A single-use test invitation reconnects an already authorized account. The private test verified live device retrieval for that grant. |
-| First-time provider sign-in | [Standard Lambda](../src/lambda.ts) | Automated tests cover sign-in, preview, confirmation, renewal and gateway discovery with simulated provider responses. A live test with the registered client is pending. |
+| First-time provider sign-in | [Standard Lambda](../src/lambda.ts) | The tester confirmed account linking in the Alexa app. Automated tests cover sign-in, preview, confirmation, renewal and discovery of gateways and shutters. |
 
 The [development stack](../scripts/dev-stack.mjs) packages the private entry point
 and uses a different secret format. A private invitation cannot create a first
@@ -222,7 +222,10 @@ private configuration.
    a failed or gateway-free read without signing in again while the session
    is valid. Each preview replaces the previous confirmation value. Only a
    successful preview with a gateway offers **Konto verknüpfen**. Cancellation
-   deletes the pending session. The service stores no device names.
+   deletes the pending session. The service stores no device names. An eligible
+   preview also offers a separate, optional checkbox for both native scenes.
+   The pending review holds a hash of the home and gateway IDs. Only explicit
+   opt-in with the latest proof adds this hash to the encrypted grant.
 5. **Return to Alexa.** Confirmation consumes the pending review and issues
    a single-use broker code in one transaction. Alexa has 120 seconds to submit
    `grant_type=authorization_code`, `code`, `redirect_uri` and `code_verifier`.
@@ -238,9 +241,10 @@ and Alexa receive none of those fields.
 | Stage | DynamoDB record | What happens |
 | --- | --- | --- |
 | Credential exchange | `consent` | After the server signs in, the grant and Alexa return details are encrypted separately. The record holds the notice version and, after a successful preview, the confirmation hash. |
-| User confirmation | `code` | The broker seals the grant for the new link ID. The code expires after 120 seconds if Alexa never redeems it. |
+| User confirmation | `code` | The broker seals the grant and the hosted confirmation language for the new link ID. The code expires after 120 seconds if Alexa never redeems it. |
 | Alexa redemption | `link` | A transaction consumes the code and stores the sealed grant. Separate `access` and `refresh` rows keyed by hashes of the Alexa tokens reference the link. |
 | Provider renewal | `link` | The broker encrypts the renewed grant and replaces the previous ciphertext. The next invocation can load the new access token, effective refresh token and expiry from the same link. |
+| Native scene command | `activation` | A hash of link, scene endpoint and Alexa message ID suppresses duplicate commands. The record expires after five minutes and contains only an optional acceptance timestamp. |
 
 ## Where authentication ends and device retrieval begins
 
@@ -250,7 +254,19 @@ use [the same inventory implementation](../src/inventory.ts). Preview passes
 `Broker.withAccess` to obtain the current provider bearer. The reader sends it
 only to the fixed HTTPS homesdata endpoint and rejects redirects. It separates
 display labels from raw IDs. Alexa receives opaque, per-link gateway IDs.
-Device control is disabled.
+The hosted skill also returns a separate opaque ID and display name for each
+roller shutter. Duplicate names can include a room label. The confirmation
+language supplies the fallback for unnamed shutters. Older grants without a
+language use English and remain valid. Grants without the scene opt-in retain
+discovery only. Provider token renewal preserves consent and the chosen language.
+
+For a [scene activation](../src/scenes.ts), the broker validates the Alexa
+endpoint bearer. The handler verifies the scene ID against the link, refreshes
+the inventory and checks the home and gateway against the consent hash.
+Only `wake_up` and `bedtime` can be submitted to the fixed
+`https://app.velux-active.com/syncapi/v1/setstate` endpoint. A timeout or
+provider error never triggers an automatic resend. The response to Alexa
+contains no provider credentials or raw device IDs.
 
 - **Alexa renewal** uses `grant_type=refresh_token` and `refresh_token` at
   `/oauth/token`. The broker keeps its refresh token stable and extends its

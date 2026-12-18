@@ -7,12 +7,13 @@ import { brotliCompressSync } from "node:zlib";
 const compressWebAssets = {
   name: "compress-web-assets",
   setup(builder) {
-    builder.onLoad({ filter: /\.(css|html)$/ }, async ({ path }) => {
+    builder.onLoad({ filter: /\.(css|html)$|[/\\]web[/\\]locales[/\\].+\.json$/ }, async ({ path }) => {
       const file = await readFile(path);
       const encoded = brotliCompressSync(file).toString("base64");
       if (encoded.length + 100 >= file.length) return;
+      const source = `brotliDecompressSync(Buffer.from("${encoded}", "base64")).toString()`;
       return { contents: `import { brotliDecompressSync } from "node:zlib";
-        export default brotliDecompressSync(Buffer.from("${encoded}", "base64")).toString();` };
+        export default ${path.endsWith(".json") ? `JSON.parse(${source})` : source};` };
     });
   },
 };
