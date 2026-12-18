@@ -217,3 +217,9 @@ never installs the app, signs in or contacts the OAuth endpoints.
   and `2` means the check failed. Only literal strings in the base APK's DEX files
   are checked. A missing match can reflect a change in how the app stores a value.
   A match alone cannot establish what the running app sends.
+
+## License
+
+The [MIT License](LICENSE) allows commercial use, modification, and redistribution.
+Keep the copyright and permission notices in all copies or substantial portions
+of the software. The copyright notice includes the link to this repository.
