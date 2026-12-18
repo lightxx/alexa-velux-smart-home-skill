@@ -13,7 +13,7 @@ SHA256 = "136101e50a4da4c22606a78c053066f1877dc1879f7f899c710b6bf9c9f14b84"
 URL = f"https://codeload.github.com/Niek/ha-velux-active/tar.gz/{REV}"
 
 
-def main():
+def main() -> None:
     if sys.prefix == sys.base_prefix:
         raise SystemExit("Run in a virtual environment.")
     with urlopen(URL, timeout=30) as response:
@@ -26,9 +26,14 @@ def main():
         for name in ("api.py", "connectivity.py", "const.py", "realtime.py", "signing.py", "LICENSE"):
             member = name if name == "LICENSE" else "custom_components/velux_active/" + name
             source = archive.extractfile(f"ha-velux-active-{REV}/{member}")
-            (target / name).write_bytes(source.read())
+            if source is None:
+                raise SystemExit(f"Expected a file in the upstream archive for {member}")
+            with source:
+                (target / name).write_bytes(source.read())
     # Do not import the Home Assistant entry point in a standalone process.
     (target / "__init__.py").write_text("")
+    # Expose the standalone modules' existing inline annotations to type checkers.
+    (target / "py.typed").touch()
     print("Verified and installed ha-velux-active v0.1.45 API modules.")
 
 
