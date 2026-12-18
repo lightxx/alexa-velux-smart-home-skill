@@ -1,32 +1,31 @@
 # Alexa Smart Home skill for VELUX ACTIVE
 
-The [production handoff](docs/production-handoff.md) covers Amazon certification,
-the simulated certification account, verification and the website stage switch
-after publication. [Production](https://velux.t-h.cc/) and
-[staging](https://velux-staging.t-h.cc/) run the same application packages
-with independent account stores. The invitation-only deployment was retired.
-
 This TypeScript skill links VELUX ACTIVE to Alexa. The hosted code supports
 individual roller shutter controls and two native VELUX scenes, **Morgenlicht**
-and **Abendruhe**. Each option needs its own permission during account linking.
-The [verification record](#what-has-been-verified) distinguishes local tests from staging.
+and **Abendruhe**. Individual control and scenes each require separate permission.
+Leave both boxes unchecked for discovery only.
 
-For staging tests, use **Velux Smart Home Skill** under **Your Skills → Dev**
-in the Alexa app. The [development manifest](skill-package/skill.json) uses the same
-display name in UK English and German. The [staging test](docs/account-linking-next-steps.md)
-opens the hosted staging sign-in page. An **Einmaliger Testcode** prompt
-belongs to the separate [invitation flow](src/development.ts).
+**Release status on December 18, 2026.** The production skill was under review
+at Amazon. The [production handoff](docs/production-handoff.md) covers certification
+and the website switch after Amazon publishes the skill. [Production](https://velux.t-h.cc/)
+and [staging](https://velux-staging.t-h.cc/) run the same application packages
+with independent account stores. The invitation-only deployment was retired.
+
+For [staging tests](docs/account-linking-next-steps.md), choose **Velux Smart Home Skill**
+under **Your Skills → Dev** in the Alexa app. Both environments use the same skill
+name. Check that the sign-in page opens on `velux-staging.t-h.cc`.
 
 ## Optional website setup
 
 [Open the development portal](https://velux-staging.t-h.cc/) in English or German.
-Choose **Manage connection** to check an existing link using the Amazon account
-you use for Alexa. Choose **End website session** to leave the link in place.
+You can read the instructions without signing in. The [website flow](docs/connect-with-alexa.md)
+and Alexa app setup work independently.
 
-For a new link, [Connect with Alexa](docs/connect-with-alexa.md) uses existing
-VELUX and Amazon accounts. You can read the instructions without signing in.
-There is no separate skill registration. Setup from the Alexa app still works
-independently of the portal.
+- **Connect with Alexa** starts a new link. Sign in to VELUX, review the devices
+  and permissions, then approve with the Amazon account you use for Alexa.
+- **Manage connection** checks an existing link using Amazon alone.
+  **End website session** leaves the link in place. **Disconnect Alexa** asks
+  for confirmation before disabling the skill.
 
 Run `npm run preview:portal` for a [local walkthrough with sample devices](docs/connect-with-alexa.md#try-it-locally).
 
@@ -36,7 +35,11 @@ The [Alexa handler](src/shutter-control.ts) uses
 [Alexa.RangeController](https://developer.amazon.com/docs/alexaplus/device-apis/alexa-rangecontroller)
 with the `Blind.Lift` instance. Select the individual shutter checkbox on the
 device review page. Existing links keep their original permissions. To add
-controls, relink the development skill and grant permission before rediscovery.
+controls, relink the skill and grant permission before rediscovery.
+
+The checkbox appears only when the skill can match every shutter to its gateway.
+If you add, remove, or replace a motor or change its gateway, review the device
+list and grant permission again. Renaming a shutter preserves access.
 
 | Request for an example shutter named West | Result |
 | --- | --- |
@@ -47,7 +50,8 @@ controls, relink the development skill and grant permission before rediscovery.
 
 These are intended phrases for testing. The skill confirms a set point when
 the provider accepts the request. A later state query reads `current_position`
-from the provider. No whole-home scene is used for individual movement.
+from the provider. An individual request addresses only the selected motor.
+The skill has no individual voice stop command.
 See the [staging checklist](docs/account-linking-next-steps.md#test-individual-controls)
 before testing on real hardware.
 
@@ -67,7 +71,6 @@ link still requires its own permissions for individual control and scenes.
 The optional live check below compares shutter IDs across renewal and prints counts.
 Unnamed shutters use the language of the hosted confirmation page. Existing
 links without a stored language use English for these fallback labels.
-The historical invitation code discovers gateways only.
 
 ## Native VELUX scenes
 
@@ -101,7 +104,8 @@ to the gateway's `scenario` field. The request uses the
 [community client's sync request format](https://github.com/Niek/ha-velux-active/blob/5c91f6db0b5097104e4b436f27f4f3ae320d0309/custom_components/velux_active/signing.py#L53-L71).
 
 The skill sends `ActivationStarted` to Alexa when VELUX accepts the command.
-It cannot confirm the final position of each shutter.
+That response does not confirm final positions. With individual control enabled,
+Alexa can request a shutter's reported position separately.
 
 ## Website languages and themes
 
@@ -132,8 +136,8 @@ in the Alexa app on staging. Discovery and renewal are separate checks.
    to Alexa. The fifth rejected sign-in ends the session. Overlapping submissions and service
    outages cost no extra attempts. During an outage, **Back to Alexa** or **Zurück zu Alexa** returns to Alexa.
 3. **Device review.** The [review page](src/consent.ts) automatically loads the device list.
-   If the lookup fails or finds no gateway, the page offers retry or cancellation. A successful
-   preview with a gateway enables **Link account** or **Konto verknüpfen** to confirm the link.
+   If the lookup fails or finds no gateway, the page offers retry or cancellation. Otherwise,
+   select any optional permissions and confirm with **Link account** or **Konto verknüpfen**.
 4. **Return to Alexa.** Alexa redeems a single-use code at `POST /oauth/token` using PKCE.
    It receives a one-hour access token and a separate refresh token. The provider tokens
    stay on the server.
@@ -152,6 +156,13 @@ KMS-encrypted grants in DynamoDB.
 
 ## What has been verified
 
+**Production certification checks on December 18, 2026.** The designated
+[review account](src/simulation.ts) uses virtual shutters and scenes. The review
+page identifies the simulation. The [production checks](docs/production-handoff.md#what-was-deployed-and-verified)
+exercised linking, permissions, renewal, and revocation with synthetic Alexa requests.
+No real VELUX account or hardware was involved. End-to-end testing with physical
+equipment in production remains pending.
+
 **Automated tests** simulate Alexa and the provider. The [hosted flow tests](test/hosted.test.ts)
 cover duplicate submissions, outages, consent, preview, cancellation, and rediscovery
 of shutters and scenes after a complete unlink and relink.
@@ -167,10 +178,9 @@ The [scene tests](test/scenes.test.ts) cover eligibility and duplicate requests.
 In a simulated upgrade from version 11 to 12, shutter and scene IDs stayed
 stable through three complete unlink and relink cycles.
 
-**Local read-only check on December 18, 2026.** The real VELUX test account
-returned 11 roller shutters. All 11 resolved to a gateway and returned valid
-positions through the new adapter. No movement requests were sent. This check
-ran outside Alexa and did not verify physical positions.
+**Local read-only check on December 18, 2026.** Every roller shutter in the test
+account resolved to a gateway and returned a valid position. This check ran outside
+Alexa, sent no movement requests, and did not verify physical positions.
 
 **Local live movement on December 18, 2026.** A separate, explicitly authorized
 test passed a single relative adjustment through the local directive handler
@@ -186,7 +196,7 @@ each. VELUX accepted the German voice command for **Morgenlicht**.
 **Abendruhe still needs a live test.**
 
 Version 14 and setup portal version 4 added separate permission for individual
-control. Alexa discovered 11 controllable shutters and two scenes. The skill
+control. Alexa discovered the controllable shutters and both scenes. The skill
 answered live position queries, and the tester confirmed individual shutter
 control by voice and in the Alexa app.
 
@@ -208,8 +218,9 @@ The [deployment guide](docs/hosted-deployment.md) explains how to use
 stack. It has its own API Gateway routes, Lambda function, DynamoDB table, and KMS key.
 The stack creates an empty Secrets Manager secret for the Alexa and provider client settings.
 For VELUX ACTIVE on Netatmo, `provider.userPrefix` applies to sign-in and
-`provider.appVersion` applies to sign-in, token renewal and native scenes. The private invitation
-skill keeps its own configuration.
+`provider.appVersion` applies to sign-in, token renewal, and native scenes.
+The deployment script targets staging. See the [production release files](docs/production-handoff.md#release-files)
+for the separate production configuration.
 
 The [staging checklist](docs/account-linking-next-steps.md) covers cancellation, first-time
 linking, device discovery before and after token renewal, and unlinking in the Alexa app.
