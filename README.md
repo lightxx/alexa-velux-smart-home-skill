@@ -42,17 +42,25 @@ because the linking browser and the Echo can use different languages.
 | Abendruhe | `bedtime` | Lower all shutters and blinds and optionally close windows |
 
 The gateway follows its current [VELUX scenario settings](https://info.velux.ch/de-ch/velux-active-support).
-Review them before testing, especially the window option. **Discovery-only
-links stay read-only.** To enable scenes, relink once and check the optional box
-on the device review page. If you already enabled scenes, run discovery again
-to refresh the names. See the [staging steps](docs/account-linking-next-steps.md).
+Review them before testing, especially the window option. **Linking and discovery
+send no movement commands.** To enable scenes, check the optional box on the device
+review page when linking. If you skipped it, relink to opt in. If you already
+enabled scenes, run discovery again to refresh the names.
+
+The scene checkbox appears only when the skill can identify the home and gateway
+unambiguously. It also requires a home time zone, a roller shutter, and a configured
+`provider.appVersion`.
+Before each activation, the skill checks that the home and gateway still match
+what you approved. Replacing the gateway requires fresh consent. See the
+[scene setup checklist](docs/account-linking-next-steps.md#enable-and-test-the-native-scenes).
 
 On December 18, 2026, offline inspection of the [verified Android release](#check-the-velux-active-android-release)
 3.4.2.0 (791304200) traced the two dashboard actions through `ApplyScenarioAction`
 to the gateway's `scenario` field. The request uses the
 [community client's sync request format](https://github.com/Niek/ha-velux-active/blob/5c91f6db0b5097104e4b436f27f4f3ae320d0309/custom_components/velux_active/signing.py#L53-L71).
-The [staging test](docs/account-linking-next-steps.md#2-staging-checks-on-december-18-2026)
-confirmed German voice activation of Morgenlicht. Abendruhe still needs a live test.
+
+The skill sends `ActivationStarted` to Alexa when VELUX accepts the command.
+It cannot confirm the final position of each shutter.
 
 ## Website languages and themes
 
@@ -109,19 +117,19 @@ of shutters and scenes after a complete unlink and relink.
 The [broker tests](test/auth.test.ts) check that concurrent requests share a refresh and
 that a fresh broker can read rotated tokens from encrypted storage.
 
-**Hosted staging on December 18, 2026.** The tester confirmed all expected shutters
-on version 9. Version 10 adds opt-in scenes. The deployed bundle matched the
-local build and an invalid scene token was rejected. The
-[scene tests](test/scenes.test.ts) and [linking tests](test/hosted.test.ts)
-use a simulated provider. No live scene ran during deployment.
-Version 12 omits the gateway and preserves identities across relinking.
-The compiled version 11 and 12 bundles returned identical shutters and scenes
-in a simulated migration followed by three full unlink and relink cycles.
-After rediscovery on version 13, Alexa listed Morgenlicht and Abendruhe
-once each. VELUX accepted the voice command for Morgenlicht.
-All three Alexa callback addresses passed the sign-in page and cancellation
-checks in both English and German. The checks used no VELUX credentials and
-stopped at the redirect to Amazon.
+The [scene tests](test/scenes.test.ts) cover eligibility and duplicate requests.
+In a simulated upgrade from version 11 to 12, shutter and scene IDs stayed
+stable through three complete unlink and relink cycles.
+
+**[Hosted staging on December 18, 2026](docs/account-linking-next-steps.md#2-staging-checks-on-december-18-2026).**
+The tester confirmed first-time linking and discovery of all expected shutters.
+After rediscovery on version 13, Alexa listed Morgenlicht and Abendruhe once
+each. VELUX accepted the German voice command for **Morgenlicht**.
+**Abendruhe still needs a live test.**
+
+Separate staging checks rejected an invalid scene token and verified sign-in
+page loading and cancellation for all three Alexa callback addresses in English
+and German. These checks used no VELUX credentials or movement commands.
 
 **Local live check on December 17, 2026.** A test account signed in through the community
 Python client on macOS. The provider issued a bearer token valid for 10,800 seconds. Two
