@@ -1,5 +1,9 @@
 # Deploy the hosted first-time linking flow
 
+This is the staging runbook. The invitation stack has been retired.
+For velux.t-h.cc use the [production handoff](production-handoff.md).
+The production hostname is managed by its own domain stack.
+
 This runbook deploys the **hosted credential flow** ([`src/lambda.ts`](../src/lambda.ts)):
 Alexa opens a setup page where the user signs in with their VELUX email and
 password, the service exchanges those for a provider grant server-side (the

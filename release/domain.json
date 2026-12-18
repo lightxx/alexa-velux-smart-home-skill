@@ -1,0 +1,34 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Production HTTPS address for the independent shutter skill",
+  "Parameters": {
+    "Hostname": { "Type": "String" },
+    "CertificateArn": { "Type": "String" },
+    "HttpApi": { "Type": "String" }
+  },
+  "Resources": {
+    "Domain": {
+      "Type": "AWS::ApiGatewayV2::DomainName",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "DomainName": { "Ref": "Hostname" },
+        "DomainNameConfigurations": [{
+          "EndpointType": "REGIONAL",
+          "CertificateArn": { "Ref": "CertificateArn" },
+          "SecurityPolicy": "TLS_1_2"
+        }]
+      }
+    },
+    "Mapping": {
+      "Type": "AWS::ApiGatewayV2::ApiMapping",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "ApiId": { "Ref": "HttpApi" },
+        "Stage": "$default",
+        "DomainName": { "Ref": "Domain" }
+      }
+    }
+  }
+}

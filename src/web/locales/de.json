@@ -33,6 +33,7 @@
   "unavailableTitle": "Anmeldung derzeit nicht möglich",
   "unavailableHelp": "Dein Konto wurde nicht verknüpft. Bitte starte die Verknüpfung später in der Alexa-App erneut.",
   "back": "Zurück zu Alexa",
+  "simulation": "Simulation für die Zertifizierung. Alle Geräte sind virtuell. Es sind keine echten Geräte verbunden.",
   "signedIn": "Bei VELUX angemeldet",
   "reviewTitle": "Deine Geräte prüfen",
   "missingGateway": "Kein Gateway gefunden. Prüfe, ob in deinem VELUX Konto ein Gateway eingerichtet ist.",
