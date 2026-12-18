@@ -18,7 +18,8 @@ account that has access to the development skill. Check **Devices** in Alexa.
 The existing Alexa app setup remains available.
 
 A separate Lambda serves `/` and `/portal/*`. All eight `/oauth/*` routes still
-point at the original Lambda. The invitation skill has its own domain and stack.
+point at the original Lambda. [Production](production-handoff.md) now owns
+the former invitation hostname and uses a separate API and data store.
 
 ## Try it locally
 

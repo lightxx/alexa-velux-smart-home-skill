@@ -71,7 +71,10 @@ const role = (group, grants) => resource("IAM::Role", {
   Policies: [{ PolicyName: "VeluxHosted", PolicyDocument: { Version: "2012-10-17",
     Statement: [allow(["logs:CreateLogStream", "logs:PutLogEvents"], attr(group)), ...grants] } }],
 });
-const name = "velux-linking";
+// Production has a separate API, function, key, table and client secret.
+// The registered domain is managed independently from this stack.
+const production = process.argv.includes("--production");
+const name = production ? "velux-production" : "velux-linking";
 const skillPattern = "amzn1[.]ask[.]skill[.][a-f0-9-]{36}";
 const alexaPermission = parameter => resource("Lambda::Permission", {
   FunctionName: ref("Link"), Action: "lambda:InvokeFunction",
@@ -148,7 +151,8 @@ const template = {
 };
 const body = JSON.stringify(template);
 if (Buffer.byteLength(body) > 51200) throw new Error("CloudFormation inline template too large");
-await mkdir(".local/deploy", { recursive: true });
-await writeFile(".local/deploy/hosted-stack.json", body);
-await writeFile(".local/deploy/hosted-function.zip", storedZip("index.js", bundle));
+const out = production ? ".local/production" : ".local/deploy";
+await mkdir(out, { recursive: true, mode: 0o700 });
+await writeFile(out + "/hosted-stack.json", body);
+await writeFile(out + "/hosted-function.zip", storedZip("index.js", bundle));
 console.log("Hosted stack bytes:", Buffer.byteLength(body), "· function bundle bytes:", Buffer.byteLength(bundle));

@@ -34,7 +34,7 @@ export function signInUnavailablePage(language: Language, brand: string, cancel:
 }
 
 export function reviewPage(language: Language, state: string, devices?: Device[],
-                           hosted?: { brand: string; proof: string; scenes?: string; shutters?: string; website?: boolean }) {
+                           hosted?: { brand: string; proof: string; simulated?: boolean; scenes?: string; shutters?: string; website?: boolean }) {
   const copy = translations[language];
   const t = copy.text;
   const hubs = devices?.filter(d => d.kind === "Gateway").length ?? 0;
@@ -45,7 +45,7 @@ export function reviewPage(language: Language, state: string, devices?: Device[]
     return { tile, path: icons[tile], title: name || label, detail };
   });
   return render(language, templates.review, {
-    state, hosted, base: hosted?.website ? "portal" : "oauth", signedIn: !!devices,
+    state, hosted, base: hosted?.website ? "portal" : "oauth", signedIn: !!devices && !hosted?.simulated,
     heading: !devices ? t.offlineTitle : devices.length ? copy.count("found", devices.length) : t.noDevices,
     message: !devices ? t.offlineHelp : !hubs ? "" : hosted?.scenes || hosted?.shutters ? t.sceneScope :
       hosted ? t.hostedScope : copy.count("scope", hubs),

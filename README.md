@@ -1,11 +1,17 @@
 # Alexa Smart Home skill for VELUX ACTIVE
 
+The [production handoff](docs/production-handoff.md) covers Amazon certification,
+the simulated certification account, verification and the website stage switch
+after publication. [Production](https://velux.t-h.cc/) and
+[staging](https://velux-staging.t-h.cc/) run the same application packages
+with independent account stores. The invitation-only deployment was retired.
+
 This TypeScript skill links VELUX ACTIVE to Alexa. The hosted code supports
 individual roller shutter controls and two native VELUX scenes, **Morgenlicht**
 and **Abendruhe**. Each option needs its own permission during account linking.
 The [verification record](#what-has-been-verified) distinguishes local tests from staging.
 
-For first-time linking, use **Velux Smart Home Skill** under **Your Skills → Dev**
+For staging tests, use **Velux Smart Home Skill** under **Your Skills → Dev**
 in the Alexa app. The [development manifest](skill-package/skill.json) uses the same
 display name in UK English and German. The [staging test](docs/account-linking-next-steps.md)
 opens the hosted staging sign-in page. An **Einmaliger Testcode** prompt
@@ -61,7 +67,7 @@ link still requires its own permissions for individual control and scenes.
 The optional live check below compares shutter IDs across renewal and prints counts.
 Unnamed shutters use the language of the hosted confirmation page. Existing
 links without a stored language use English for these fallback labels.
-The separate invitation skill continues to discover gateways only.
+The historical invitation code discovers gateways only.
 
 ## Native VELUX scenes
 

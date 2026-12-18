@@ -32,6 +32,7 @@ interface Records {
   customer: { link: string };
   code: { redirect: string; challenge: string; link: string; sealed: string; prior?: PriorLink };
   link: { sealed: string; refreshingUntil?: number };
+  simulation: { values: number[] };
   activation: { acceptedAt?: string };
   movement: { command: string; accepted?: { value: number; time: string } };
   motorLock: Record<string, never>;

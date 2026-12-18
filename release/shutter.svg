@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>Morning sunlight under a roller shutter</title>
+  <rect x="76" y="76" width="360" height="360" rx="91" fill="#103c3b"/>
+  <rect x="138" y="138" width="236" height="227" rx="18" fill="#e2f5ee"/>
+  <path fill="#9adaca" d="M138 256h236v91a18 18 0 0 1-18 18H156a18 18 0 0 1-18-18z"/>
+  <path fill="#ffd069" d="M187 355a69 69 0 0 1 138 0z"/>
+  <path stroke="#103c3b" stroke-width="14" d="M130 178h252M130 218h252M130 258h252M130 355h252"/>
+  <path stroke="#e2f5ee" stroke-width="22" stroke-linecap="round" d="M130 371h252"/>
+</svg>

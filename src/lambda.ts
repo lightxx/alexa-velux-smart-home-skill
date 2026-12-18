@@ -16,6 +16,7 @@ import type { AlexaConfig, LinkProvider } from "./http.js";
 import { service, required } from "./service.js";
 import { createVeluxDirectory, type DeviceDirectory } from "./velux-directory.js";
 import { Provider } from "./provider.js";
+import { simulation } from "./simulation.js";
 import { nowSeconds } from "./store.js";
 
 export function hostedService(config: { alexa: AlexaConfig }, broker: Broker, provider: LinkProvider,
@@ -65,11 +66,14 @@ async function configured() {
   if (cached && cached.until > nowSeconds()) return cached.handler;
   const { SecretString } = await secrets.send(new GetSecretValueCommand({ SecretId: required("LINKING_SECRET_ARN") }));
   const config = JSON.parse(SecretString!);
-  const provider = new Provider(config.provider, nowSeconds);
-  const broker = new Broker(new DynamoStore(ddb, required("LINKING_TABLE")),
-    new KmsVault(kms, required("LINKING_KEY_ARN"), required("STAGE")), provider, nowSeconds);
-  const send = config.provider.appVersion ? createSceneSender(config.provider.appVersion) : undefined;
-  cached = { handler: hostedService(config, broker, provider, createVeluxDirectory(), send), until: nowSeconds() + 300 };
+  const store = new DynamoStore(ddb, required("LINKING_TABLE"));
+  const devices = simulation(config.reviewDigest, nowSeconds, store,
+    new Provider(config.provider, nowSeconds), createVeluxDirectory());
+  const broker = new Broker(store, new KmsVault(kms, required("LINKING_KEY_ARN"), required("STAGE")),
+    devices.provider, nowSeconds);
+  const send = config.provider.appVersion ? devices.scenes(createSceneSender(config.provider.appVersion)) : undefined;
+  cached = { handler: hostedService(config, broker, devices.provider, devices.directory, send,
+    devices.shutters(createShutterClient())), until: nowSeconds() + 300 };
   return cached.handler;
 }
 

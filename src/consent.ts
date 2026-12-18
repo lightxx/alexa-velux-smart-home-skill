@@ -8,6 +8,7 @@ import { retryPage, reviewPage, signInPage, signInUnavailablePage } from "./pair
 import { equal, hash, random, row, type Flow, type ProviderTokens, type Row, type WebsiteFlow } from "./store.js";
 import type { DeviceDirectory } from "./velux-directory.js";
 import { projectInventory, shutterSet } from "./inventory.js";
+import { simulated } from "./simulation.js";
 import { sceneTarget } from "./scenes.js";
 
 // Exchanges the VELUX username and password for a provider grant.
@@ -180,7 +181,7 @@ export class HostedConsent {
     if (!result || !proof) return html(retryPage(language, this.config.brand, key,
       !result ? "unavailable" : unsupported ? "unsupported" : "empty", !!this.portal));
     return html(reviewPage(language, key, result.devices, {
-      brand: this.config.brand, proof, scenes: result.target && SCENE_NOTICE,
+      brand: this.config.brand, proof, simulated: simulated(tokens.access), scenes: result.target && SCENE_NOTICE,
       shutters: result.shutters && SHUTTER_NOTICE, website: "website" in target,
     }));
   }

@@ -1,9 +1,9 @@
 # Test first-time account linking in the Alexa app
 
-Use **Velux Smart Home Skill** in development. It supports English (UK) and
-German (DE) and opens the hosted staging sign-in page.
-Leave any existing **VELUX Verbindungstest** link in place. Its
-[invitation flow](../src/development.ts) uses a separate stack.
+For staging, use **Velux Smart Home Skill** with ID ending in `aace532`.
+It supports English (UK) and German (DE) and opens velux-staging.t-h.cc.
+The [production skill](production-handoff.md) has the same name and opens
+velux.t-h.cc. The previous invitation deployment has been retired.
 
 ## Enable and test the native scenes
 

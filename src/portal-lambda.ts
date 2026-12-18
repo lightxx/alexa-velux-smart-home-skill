@@ -12,6 +12,7 @@ import { securityHeaders, type AlexaConfig } from "./http.js";
 import { Portal } from "./portal.js";
 import { https, Provider } from "./provider.js";
 import { gateway, required } from "./service.js";
+import { simulation } from "./simulation.js";
 import { nowSeconds } from "./store.js";
 import { createVeluxDirectory, type DeviceDirectory } from "./velux-directory.js";
 import { languageFor } from "./web/i18n.js";
@@ -76,11 +77,13 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
       const [config, settings] = await Promise.all([read("LINKING_SECRET_ARN"), read("PORTAL_SECRET_ARN")]);
       if (settings.skillId !== required("PORTAL_SKILL_ID") || settings.stage !== required("PORTAL_STAGE"))
         throw new Error("Mismatched portal configuration");
-      const provider = new Provider(config.provider, nowSeconds);
-      const broker = new Broker(new DynamoStore(ddb, required("LINKING_TABLE")),
-        new KmsVault(kms, required("LINKING_KEY_ARN"), required("STAGE")), provider, nowSeconds);
+      const store = new DynamoStore(ddb, required("LINKING_TABLE"));
+      const devices = simulation(config.reviewDigest, nowSeconds, store,
+        new Provider(config.provider, nowSeconds), createVeluxDirectory());
+      const broker = new Broker(store, new KmsVault(kms, required("LINKING_KEY_ARN"), required("STAGE")),
+        devices.provider, nowSeconds);
       cached = { handler: portalService({ ...config.alexa, brand: "Velux Smart Home Skill" }, settings, broker,
-        provider, createVeluxDirectory(), !!config.provider.appVersion), until: nowSeconds() + 120 };
+        devices.provider, devices.directory, !!config.provider.appVersion), until: nowSeconds() + 120 };
     }
     return await cached.handler(event);
   } catch {
