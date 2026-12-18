@@ -93,11 +93,18 @@ VELUX ACTIVE accounts on the Netatmo token endpoint expect both fields.
 
 | Provider response | How the client uses it |
 | --- | --- |
-| `token_type` | Must be Bearer. |
+| `token_type` | Bearer if present. Netatmo may omit it; its tokens are bearer tokens. |
 | `access_token` | Required on every success. Becomes `access`. The device reader supplies the authorization header. |
-| `expires_in` | Positive integer lifetime in seconds. Set `expires = nowSeconds() + expires_in`. The first preview needs more than 60 seconds of validity remaining. |
+| `expires_in` | Positive integer lifetime in seconds, as a number or digit string; `expire_in` is accepted when `expires_in` is absent. Set `expires = nowSeconds() + expires_in`. The first preview needs more than 60 seconds of validity remaining. |
 | `refresh_token` | Required on first sign-in. On renewal use the replacement if present, otherwise keep the previous value. |
-| `scope` | If returned, it must include every requested provider permission. |
+| `scope` | If returned, as a space-separated string or a JSON array of strings (as Netatmo may return it), it must include every requested provider permission. |
+
+The client validates these fields itself rather than through `oauth4webapi`'s strict
+RFC 6749 response checks, which reject Netatmo's departures from that format. If the token endpoint
+answers with anything but a usable grant or `invalid_grant`, the service logs one
+`provider.token.failed` line: the grant type, HTTP status, failed check, response
+field names and JSON types, the OAuth `error` code and granted scope names. It
+never logs token, credential or other response values.
 
 The provider grant stays on the server. [`KmsVault`](../src/aws.ts) limits each
 serialized plaintext record to 4,096 bytes. Keep the grant to the three fields
