@@ -8,7 +8,7 @@ import { fixture, redirect } from "./fixture.js";
 import { MemoryStore } from "./local.js";
 
 const hub = { type: "NXG", id: "private-hub" };
-const shutter = { type: "NXO", velux_type: "shutter", id: "motor", name: "VELUX Night" };
+const shutter = { type: "NXO", velux_type: "shutter", id: "motor", name: "Abendruhe" };
 const home = { id: "private-home", timezone: "Europe/Vienna", modules: [hub, shutter] };
 const parse = (...homes: unknown[]) => parseHomesData({ body: { homes } });
 const entries = parse(home);
@@ -22,12 +22,19 @@ test("scenes require one identified home and gateway, timezone and shutters", ()
     assert.equal(sceneTarget(parse(...data)), undefined);
   assert(target);
   assert.doesNotMatch(JSON.stringify(projectInventory(entries).devices), /private-|timezone|Vienna/);
+});
+
+test("scene names and IDs stay the same across setup languages and take priority over shutter names", () => {
   const english = sceneEndpoints("first", target, "en");
-  assert.deepEqual(english.map(e => e.friendlyName), ["VELUX Morning", "VELUX Night"]);
-  assert.deepEqual(english.map(e => e.endpointId), sceneEndpoints("first", target, "de").map(e => e.endpointId));
+  const german = sceneEndpoints("first", target, "de");
+  assert.deepEqual(english.map(e => e.friendlyName), ["Morgenlicht", "Abendruhe"]);
+  assert.deepEqual(german.map(e => e.friendlyName), ["Morgenlicht", "Abendruhe"]);
+  assert.deepEqual(english.map(e => e.endpointId), german.map(e => e.endpointId));
+  assert.match(english[0]!.description, /scene via/);
+  assert.match(german[0]!.description, /Szene über/);
   assert.notEqual(english[0]!.endpointId, sceneEndpoints("other", target, "en")[0]!.endpointId);
-  const devices = hostedEndpoints("first", entries, "en", english.map(e => e.friendlyName));
-  assert.equal(devices[1]!.friendlyName, "VELUX Night 2");
+  const devices = hostedEndpoints(new Map([[target.identity, "first"]]), entries, "en", english.map(e => e.friendlyName));
+  assert.equal(devices[0]!.friendlyName, "Abendruhe 2");
 });
 
 async function linked(optIn = true) {
@@ -69,7 +76,7 @@ test("no write for legacy links, other links, bad credentials, deactivation or c
     assert.equal(reply.event.header.name, "ErrorResponse");
     assert(!JSON.stringify(reply).includes(endpoint.scope.token));
   }
-  assert.equal(reads, 0);
+  assert.equal(reads, 1); // A plausible scene ID needs a fresh identity lookup.
   assert.equal(sends, 0);
   const unlink = async () => { await broker.revoke(endpoint.scope.token); return entries; };
   assert.equal((await activate(request, broker, unlink, send)).event.header.name, "ErrorResponse");

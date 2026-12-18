@@ -1,35 +1,35 @@
 import { randomUUID } from "node:crypto";
 import { Broker, InvalidGrant } from "./broker.js";
 import type { Directive } from "./discovery.js";
+import { endpointSeed } from "./endpoint-identity.js";
 import { hash, row } from "./store.js";
 import type { DeviceDirectory, DirectoryEntry } from "./velux-directory.js";
-import { translations, type Language } from "./web/i18n.js";
+import { sceneNames, type Language } from "./web/i18n.js";
 
 const controller = "Alexa.SceneController";
 const scenarios = ["wake_up", "bedtime"] as const;
 type Scenario = typeof scenarios[number];
-type Target = { homeId: string; gatewayId: string; timezone: string; fingerprint: string };
+type Target = { homeId: string; gatewayId: string; timezone: string; fingerprint: string; identity: string };
 
 // The Android app's two shortcuts operate on a gateway. Never guess which
 // gateway to use or broadcast a command across a user's homes.
 export function sceneTarget(entries: readonly DirectoryEntry[]): Target | undefined {
   const hubs = entries.filter(entry => entry.kind === "Gateway");
   if (hubs.length !== 1 || !entries.some(entry => entry.kind === "Rollladen")) return;
-  const { homeId, gatewayId, timezone } = hubs[0]!;
-  if (!homeId?.trim() || !gatewayId.trim() || !timezone?.trim()) return;
-  return { homeId, gatewayId, timezone, fingerprint: hash(JSON.stringify([homeId, gatewayId])) };
+  const { homeId, gatewayId, timezone, identity } = hubs[0]!;
+  if (!homeId?.trim() || !gatewayId.trim() || !timezone?.trim() || !identity) return;
+  return { homeId, gatewayId, timezone, identity, fingerprint: hash(JSON.stringify([homeId, gatewayId])) };
 }
 
-function sceneId(link: string, fingerprint: string, scenario: Scenario) {
-  return "scene-" + hash(JSON.stringify([link, fingerprint, scenario]));
+function sceneId(seed: string, fingerprint: string, scenario: Scenario) {
+  return "scene-" + hash(JSON.stringify([seed, fingerprint, scenario]));
 }
 
-export function sceneEndpoints(link: string, target: Target, language: Language) {
-  const names = translations[language].text.scenes;
+export function sceneEndpoints(seed: string, target: Target, language: Language) {
   return scenarios.map(scenario => ({
-    endpointId: sceneId(link, target.fingerprint, scenario),
-    friendlyName: names[scenario], manufacturerName: "VELUX",
-    description: names[scenario] + (language === "de" ? " – Szene über VELUX ACTIVE" : " scene via VELUX ACTIVE"),
+    endpointId: sceneId(seed, target.fingerprint, scenario),
+    friendlyName: sceneNames[scenario], manufacturerName: "VELUX",
+    description: sceneNames[scenario] + (language === "de" ? " – Szene über VELUX ACTIVE" : " scene via VELUX ACTIVE"),
     displayCategories: ["SCENE_TRIGGER"], cookie: {},
     capabilities: [
       { type: "AlexaInterface", interface: controller, version: "3", supportsDeactivation: false },
@@ -92,11 +92,12 @@ export async function activate(directive: Directive, broker: Broker, directory: 
   const deadline = AbortSignal.timeout(6500);
   try {
     return await broker.withAccess(scope.token, async (link, access, _language, approved) => {
-      if (!send || !approved) return fail("NO_SUCH_ENDPOINT");
-      const scenario = scenarios.find(name => sceneId(link, approved, name) === endpointId);
-      if (!scenario) return fail("NO_SUCH_ENDPOINT");
+      if (!send || !approved || !/^scene-[\w-]{43}$/.test(endpointId)) return fail("NO_SUCH_ENDPOINT");
       const target = sceneTarget(await directory(access));
       if (!target || target.fingerprint !== approved) return fail("NO_SUCH_ENDPOINT");
+      const seed = await endpointSeed(broker.store, target.identity, link);
+      const scenario = scenarios.find(name => sceneId(seed, approved, name) === endpointId);
+      if (!scenario) return fail("NO_SUCH_ENDPOINT");
       // Suppress retries of the same directive, including when a network
       // failure leaves us unsure whether VELUX accepted the command.
       const key = hash(JSON.stringify([link, endpointId, messageId]));

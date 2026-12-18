@@ -129,7 +129,7 @@ of logs.
 | Flow | Entry point | Status |
 | --- | --- | --- |
 | Private German development skill | [Development Lambda](../src/development.ts) | A single-use test invitation reconnects an already authorized account. The private test verified live device retrieval for that grant. |
-| First-time provider sign-in | [Standard Lambda](../src/lambda.ts) | The tester confirmed account linking in the Alexa app. Automated tests cover sign-in, preview, confirmation, renewal and discovery of gateways and shutters. |
+| First-time provider sign-in | [Standard Lambda](../src/lambda.ts) | The tester confirmed account linking in the Alexa app. Automated tests cover sign-in, preview, confirmation, renewal and discovery of shutters and opted-in scenes across relinking. |
 
 The [development stack](../scripts/dev-stack.mjs) packages the private entry point
 and uses a different secret format. A private invitation cannot create a first
@@ -245,6 +245,7 @@ and Alexa receive none of those fields.
 | Alexa redemption | `link` | A transaction consumes the code and stores the sealed grant. Separate `access` and `refresh` rows keyed by hashes of the Alexa tokens reference the link. |
 | Provider renewal | `link` | The broker encrypts the renewed grant and replaces the previous ciphertext. The next invocation can load the new access token, effective refresh token and expiry from the same link. |
 | Native scene command | `activation` | A hash of link, scene endpoint and Alexa message ID suppresses duplicate commands. The record expires after five minutes and contains only an optional acceptance timestamp. |
+| Hosted endpoint naming | `identity` | An opaque seed persists across unlinking. Its key is a digest of the VELUX home ID and the available provider account identity. It carries no credentials or permissions. |
 
 ## Where authentication ends and device retrieval begins
 
@@ -253,16 +254,27 @@ use [the same inventory implementation](../src/inventory.ts). Preview passes
 `access` to the reader. Later, [Alexa discovery](../src/discovery.ts) uses
 `Broker.withAccess` to obtain the current provider bearer. The reader sends it
 only to the fixed HTTPS homesdata endpoint and rejects redirects. It separates
-display labels from raw IDs. Alexa receives opaque, per-link gateway IDs.
-The hosted skill also returns a separate opaque ID and display name for each
-roller shutter. Duplicate names can include a room label. The confirmation
+display labels from raw IDs. The private invitation skill returns gateway IDs.
+The hosted skill keeps the gateway internal and returns an opaque ID and
+display name for each roller shutter. Duplicate names can include a room label. The confirmation
 language supplies the fallback for unnamed shutters. Older grants without a
 language use English and remain valid. Grants without the scene opt-in retain
 discovery only. Provider token renewal preserves consent and the chosen language.
 
+The [naming code](../src/endpoint-identity.ts) uses the home ID plus the
+provider user ID from `homesdata`, falling back to the normalized provider email
+or the home ID alone when those fields are absent. Only the digest is stored as
+the key. The first authenticated discovery adopts the existing random link ID as
+the naming seed to preserve version 11 endpoints. Conditional creation prevents
+concurrent discoveries from replacing the seed. The seed has no expiration.
+Revocation deletes the authorization independently. A later link for the same
+identity uses the seed to reconstruct endpoint IDs and must grant its own scene
+permission. Preserve these records when migrating the table.
+
 For a [scene activation](../src/scenes.ts), the broker validates the Alexa
-endpoint bearer. The handler verifies the scene ID against the link, refreshes
-the inventory and checks the home and gateway against the consent hash.
+endpoint bearer. The handler checks that the current link permits scenes,
+refreshes the inventory and checks the home and gateway against the consent
+hash. It verifies the scene ID using the persistent seed for that home.
 Only `wake_up` and `bedtime` can be submitted to the fixed
 `https://app.velux-active.com/syncapi/v1/setstate` endpoint. A timeout or
 provider error never triggers an automatic resend. The response to Alexa

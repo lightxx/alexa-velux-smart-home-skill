@@ -17,7 +17,7 @@ export class Broker {
     readonly store: Store, readonly vault: Vault, readonly provider: Pick<Provider, "refresh">, readonly now: Clock,
   ) {}
 
-  async read<K extends Kind>(kind: K, id: string) {
+  async read<K extends Exclude<Kind, "identity">>(kind: K, id: string) {
     const item = await this.store.read(kind, id);
     if (!item || item.expiresAt <= this.now()) throw new InvalidGrant();
     return item;

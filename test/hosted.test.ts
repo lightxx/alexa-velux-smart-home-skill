@@ -3,7 +3,6 @@ import { after, test } from "node:test";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { DEVICE_NOTICE } from "../src/forms.js";
 import { handler, hostedService } from "../src/lambda.js";
-import { gatewayEndpoints } from "../src/discovery.js";
 import { createSceneSender, type SceneSender } from "../src/scenes.js";
 import { hash, random } from "../src/store.js";
 import { createVeluxDirectory } from "../src/velux-directory.js";
@@ -22,7 +21,7 @@ const directive = (token: string) => ({
   payload: { scope: { type: "BearerToken", token } },
 });
 
-async function openForm(sendScene?: SceneSender) {
+async function openForm(sendScene?: SceneSender, userId = random()) {
   const { broker, provider, params, stats } = fixture(store);
   const verifier = random();
   params.set("code_challenge", hash(verifier));
@@ -34,7 +33,7 @@ async function openForm(sendScene?: SceneSender) {
     assert.equal(authorization, "Bearer " + stats.access);
     reads.push(stats.access);
     const modules = await read();
-    return Response.json({ body: { homes: [{ id: "private-home", timezone: "Europe/Vienna",
+    return Response.json({ body: { user: { id: userId }, homes: [{ id: "private-home", timezone: "Europe/Vienna",
       modules, rooms: [{ id: "room-id", name: "Süd & West" }] }] } });
   });
   const routes = hostedService(config, broker, provider, directory, sendScene);
@@ -74,8 +73,8 @@ async function openForm(sendScene?: SceneSender) {
     setRead: (next: typeof read) => { read = next; } };
 }
 
-async function pending(sendScene?: SceneSender) {
-  const app = await openForm(sendScene);
+async function pending(sendScene?: SceneSender, userId?: string) {
+  const app = await openForm(sendScene, userId);
   const reply = await app.signIn();
   assert.equal(reply.status, 303);
   assert.match(reply.location, /^\/oauth\/consent\?state=[\w-]{43}$/);
@@ -150,8 +149,7 @@ test("hosted login holds an encrypted grant until review and excludes roof windo
   const { event } = await app.routes.discover(directive(tokens.access_token));
   assert.equal(event.header.name, "Discover.Response");
   assert("endpoints" in event.payload);
-  assert.equal(event.payload.endpoints.length, 1);
-  assert.deepEqual(event.payload.endpoints[0]?.displayCategories, ["HUB"]);
+  assert.deepEqual(event.payload.endpoints, []);
   assert.doesNotMatch(JSON.stringify(event), /private-hub-id|Bridge|Fenster|vendor-access/);
 
   app.stats.time += 10800;
@@ -176,7 +174,6 @@ test("an existing link discovers new shutters on the next request without relink
     access: stats.access, refresh: stats.refreshValue, expires: stats.time + 10800,
   });
   const grant = await broker.redeem(code, redirect, verifier);
-  const original = await broker.withAccess(grant.access_token, async link => gatewayEndpoints(link, [gateway.id]));
   const modules: (typeof gateway | typeof window)[] = [
     gateway, window, { ...window, id: "private-blind", velux_type: "blind" },
   ];
@@ -184,19 +181,18 @@ test("an existing link discovers new shutters on the next request without relink
     assert.equal(url, "https://api.netatmo.com/api/homesdata");
     assert.equal(init?.method, "POST");
     assert.equal(new Headers(init?.headers).get("authorization"), "Bearer " + stats.access);
-    return Response.json({ body: { homes: [{ modules }] } });
+    return Response.json({ body: { homes: [{ id: "private-home", modules }] } });
   });
   const routes = hostedService(config, broker, provider, directory);
   const logs = t.mock.method(console, "info", () => {});
   const request = directive(grant.access_token);
-  assert.deepEqual((await routes.discover(request)).event.payload, { endpoints: original });
+  assert.deepEqual((await routes.discover(request)).event.payload, { endpoints: [] });
   modules.push({ ...window, id: "private-a", name: "West", velux_type: "shutter" },
     { ...window, id: "private-b", name: "", velux_type: "shutter" });
   const { event } = await routes.discover(request);
   assert.equal(event.header.name, "Discover.Response");
   assert("endpoints" in event.payload);
-  const [hub, ...shutters] = event.payload.endpoints;
-  assert.deepEqual(hub, original[0]);
+  const shutters = event.payload.endpoints;
   assert.deepEqual(shutters.map(e => e.friendlyName).sort(), ["Roller shutter", "West"]);
   for (const shutter of shutters) {
     assert.deepEqual(shutter.displayCategories, ["EXTERIOR_BLIND"]);
@@ -204,7 +200,7 @@ test("an existing link discovers new shutters on the next request without relink
   }
   assert.doesNotMatch(JSON.stringify(event), /private-|vendor-|Fenster/);
   assert.deepEqual(logs.mock.calls.at(-1)?.arguments,
-    ["hosted.discovery", JSON.stringify({ gateways: 1, shutters: 2, unknownMotors: 0 })]);
+    ["hosted.discovery", JSON.stringify({ gateways: 0, shutters: 2, inventoryGateways: 1, homesReusingIds: 0, unknownMotors: 0 })]);
   assert.deepEqual((await routes.discover(request)).event.payload, event.payload);
   assert.equal(stats.login, 0);
   assert.equal(stats.refresh, 0);
@@ -219,7 +215,7 @@ test("unnamed shutters keep the hosted confirmation language across refresh", as
   const tokens = JSON.parse((await app.redeem(new URL(result.location).searchParams.get("code")!)).body);
   const initial = await app.routes.discover(directive(tokens.access_token));
   assert("endpoints" in initial.event.payload);
-  assert.equal(initial.event.payload.endpoints[1]?.friendlyName, "Rollladen");
+  assert.equal(initial.event.payload.endpoints[0]?.friendlyName, "Rollladen");
   app.stats.time += 10800;
   const renewed = await app.token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
   const request = directive(JSON.parse(renewed.body).access_token);
@@ -535,7 +531,7 @@ test("consenting to native scenes adds two endpoints for 11 shutters and sends o
   const app = await pending(send);
   app.setRead(async () => [gateway, ...shutters]);
   const { page, confirm } = await app.review();
-  assert.match(page.body, /VELUX Morgen.+VELUX Nacht.+Fenster/);
+  assert.match(page.body, /Morgenlicht.+Abendruhe.+Fenster/);
   assert.doesNotMatch(page.body, /private-| checked/);
   const scenes = /name="scenes" value="([^"]+)"/.exec(page.body)![1]!;
   assert.equal((await app.post({ ...confirm, scenes: "yes" })).status, 400);
@@ -546,10 +542,11 @@ test("consenting to native scenes adds two endpoints for 11 shutters and sends o
   const discovery = await app.routes.discover(directive(tokens.access_token));
   assert("endpoints" in discovery.event.payload);
   const entries = discovery.event.payload.endpoints;
-  assert.equal(entries.length, 14);
+  assert.equal(entries.length, 13);
+  assert(!entries.some(e => e.displayCategories.includes("HUB")));
   assert.equal(entries.filter(e => e.displayCategories.includes("EXTERIOR_BLIND")).length, 11);
   const actions = entries.filter(e => e.displayCategories.includes("SCENE_TRIGGER"));
-  assert.deepEqual(actions.map(action => action.friendlyName), ["VELUX Morgen", "VELUX Nacht"]);
+  assert.deepEqual(actions.map(action => action.friendlyName), ["Morgenlicht", "Abendruhe"]);
   assert.deepEqual(actions[0]!.capabilities, [
     { type: "AlexaInterface", interface: "Alexa.SceneController", version: "3", supportsDeactivation: false },
     { type: "AlexaInterface", interface: "Alexa", version: "3" },
@@ -557,7 +554,8 @@ test("consenting to native scenes adds two endpoints for 11 shutters and sends o
   assert.doesNotMatch(JSON.stringify(discovery), /private-|wake_up|bedtime|vendor-|Europe/);
   assert.equal(calls.length, 0);
   assert.deepEqual(JSON.parse(logs.mock.calls.at(-1)!.arguments[1]),
-    { gateways: 1, shutters: 11, scenes: 2, scenesAvailable: true, unknownMotors: 0 });
+    { gateways: 0, shutters: 11, inventoryGateways: 1, homesReusingIds: 0,
+      scenes: 2, scenesAvailable: true, unknownMotors: 0 });
 
   app.stats.time += 10800;
   const renewed = await app.token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
@@ -591,7 +589,7 @@ test("consenting to native scenes adds two endpoints for 11 shutters and sends o
   const stale = activation(fresh, actions[0]!.endpointId);
   assert.equal((await app.routes.activate(stale)).event.header.name, "ErrorResponse");
   const after = await app.routes.discover(directive(fresh));
-  assert("endpoints" in after.event.payload && after.event.payload.endpoints.length === 12);
+  assert("endpoints" in after.event.payload && after.event.payload.endpoints.length === 11);
   await app.token({ token: tokens.refresh_token }, "/oauth/revoke");
   app.setRead(async () => [gateway, ...shutters]);
   assert.equal((await app.routes.activate(stale)).event.header.name, "ErrorResponse");
@@ -611,7 +609,57 @@ test("preview must offer native scenes and consent is optional even for an eligi
   const ok = await app.post(confirm);
   const tokens = JSON.parse((await app.redeem(new URL(ok.location).searchParams.get("code")!)).body);
   const discovery = await app.routes.discover(directive(tokens.access_token));
-  assert("endpoints" in discovery.event.payload && discovery.event.payload.endpoints.length === 12);
+  assert("endpoints" in discovery.event.payload && discovery.event.payload.endpoints.length === 11);
   assert.equal((await app.routes.activate(activation(tokens.access_token, "scene-fake"))).event.header.name, "ErrorResponse");
   assert.equal(sends, 0);
+});
+
+test("relinking reuses all shutter and scene IDs but requires fresh consent and tokens", async t => {
+  const accountId = random();
+  const logs = t.mock.method(console, "info", () => {});
+  const actions: string[] = [];
+  async function connect(optIn: boolean, userId = accountId, language = "de-AT") {
+    // Simulate cold starts with a new broker and provider, sharing only the table.
+    const app = await pending(async (_access, _target, scenario) => { actions.push(scenario); }, userId);
+    app.setRead(async () => [gateway, ...shutters]);
+    const { page, confirm } = await app.review();
+    assert(!page.body.includes(userId));
+    const scenes = /name="scenes" value="([^"]+)"/.exec(page.body)![1]!;
+    const ok = await app.post({ ...confirm, ...(optIn && { scenes }) }, app.cookie, { "accept-language": language });
+    const tokens = JSON.parse((await app.redeem(new URL(ok.location).searchParams.get("code")!)).body);
+    const discover = () => app.routes.discover(directive(tokens.access_token));
+    const { event } = await discover();
+    assert("endpoints" in event.payload);
+    assert(!JSON.stringify(event.payload).includes(userId));
+    const names = event.payload.endpoints.filter(e => e.displayCategories.includes("SCENE_TRIGGER")).map(e => e.friendlyName);
+    assert.deepEqual(names, optIn ? ["Morgenlicht", "Abendruhe"] : []);
+    const ids = event.payload.endpoints.map(e => e.endpointId);
+    assert.equal(new Set(ids).size, optIn ? 13 : 11);
+    assert(!ids.some(id => id.startsWith("gateway-")));
+    return {
+      ids, discover, tokens,
+      activate: (id: string) => app.routes.activate(activation(tokens.access_token, id)),
+      unlink: () => app.token({ token: tokens.refresh_token }, "/oauth/revoke"),
+    };
+  }
+  const first = await connect(true);
+  const morning = first.ids[11]!;
+  assert.equal((await first.unlink()).status, 200);
+  const readOnly = await connect(false);
+  assert.deepEqual(readOnly.ids, first.ids.slice(0, 11));
+  assert.equal((await readOnly.activate(morning)).event.header.name, "ErrorResponse");
+  await readOnly.unlink();
+  const relinked = await connect(true, accountId, "en-GB");
+  assert.deepEqual(relinked.ids, first.ids);
+  assert.notEqual(relinked.tokens.access_token, first.tokens.access_token);
+  assert.notEqual(relinked.tokens.refresh_token, first.tokens.refresh_token);
+  assert.equal(JSON.parse(logs.mock.calls.at(-1)!.arguments[1]).homesReusingIds, 1);
+  assert.equal((await first.discover()).event.header.name, "ErrorResponse");
+  assert.equal((await first.activate(morning)).event.header.name, "ErrorResponse");
+  const other = await connect(true, random());
+  assert(other.ids.every(id => !first.ids.includes(id)));
+  assert.equal((await other.activate(morning)).event.header.name, "ErrorResponse");
+  assert.deepEqual(actions, []);
+  assert.equal((await relinked.activate(morning)).event.header.name, "ActivationStarted");
+  assert.deepEqual(actions, ["wake_up"]);
 });

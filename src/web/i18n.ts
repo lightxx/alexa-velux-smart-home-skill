@@ -6,6 +6,10 @@ const catalogs = { en, de };
 export type Language = keyof typeof catalogs;
 const messages = rosetta<typeof en>(catalogs);
 
+// The linking browser and the Echo can use different languages. Keep the
+// spoken names identical in discovery and on both consent pages.
+export const sceneNames = { wake_up: "Morgenlicht", bedtime: "Abendruhe" } as const;
+
 // Pick the highest-weight supported language. On a tie keep the browser's order.
 export function languageFor(header: string | null): Language {
   let language: Language = "en", best = 0;
@@ -26,7 +30,7 @@ function createTranslations(language: Language) {
   const text = messages.table(language)!;
   const plural = new Intl.PluralRules(language);
   return {
-    text,
+    text: { ...text, sceneConsent: messages.t("sceneConsent", sceneNames, language) },
     brand: (name?: string) => {
       if (!name || name === de.testBrand) return text.testBrand;
       if (name === de.stagingBrand) return text.stagingBrand;
