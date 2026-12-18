@@ -51,8 +51,8 @@
     "other": "For this test, Alexa discovers only the gateways. Device control isn’t available yet."
   },
   "hostedScope": "Alexa will discover your individual roller shutters. The gateway stays hidden in Alexa. Shutter names may include the room to distinguish devices. Device control is disabled.",
-  "sceneScope": "Alexa will discover your individual roller shutters. The gateway stays hidden in Alexa.",
-  "sceneConsent": "Allow Alexa to raise all shutters and blinds with “{{wake_up}}” and lower them with “{{bedtime}}”. Depending on your settings, “{{bedtime}}” may also close windows.",
+  "sceneScope": "Alexa finds each shutter. The gateway stays hidden.",
+  "sceneConsent": "Let Alexa raise all shutters and blinds with “{{wake_up}}” and lower them with “{{bedtime}}”. “{{bedtime}}” can also close windows if enabled in VELUX.",
   "listTitle": "Your VELUX devices",
   "link": "Link account",
   "cancel": "Cancel",
