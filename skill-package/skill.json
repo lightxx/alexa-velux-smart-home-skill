@@ -5,12 +5,12 @@
         "en-GB": {
           "name": "Velux Smart Home Skill",
           "summary": "Link your VELUX ACTIVE account to let Alexa discover your gateways and roller shutters.",
-          "description": "This independent skill requires a VELUX ACTIVE account and a gateway. Alexa discovers individual roller shutters. When linking a single home with one gateway, you can also allow Alexa to run the VELUX scenes Good morning and Good night. These raise or lower all shutters and blinds. Good night may also close windows, depending on your VELUX settings."
+          "description": "This independent skill requires a VELUX ACTIVE account and a gateway. Alexa discovers individual roller shutters. When linking a single home with one gateway, you can also allow Alexa to run the scenes “VELUX Morning” and “VELUX Night”. These raise or lower all shutters and blinds. VELUX Night may also close windows, depending on your VELUX settings."
         },
         "de-DE": {
           "name": "Velux Smart Home Skill",
           "summary": "Verknüpfe dein VELUX ACTIVE Konto, damit Alexa deine Gateways und Rollläden erkennt.",
-          "description": "Für diesen unabhängigen Skill brauchst du ein VELUX ACTIVE Konto und ein Gateway. Alexa erkennt jeden Rollladen einzeln. Bei einem Zuhause mit einem Gateway kannst du beim Verknüpfen auch die VELUX-Szenen „Guten Morgen“ und „Gute Nacht“ freigeben. Sie öffnen oder schließen alle Rollläden und Rollos. Je nach VELUX-Einstellungen schließt „Gute Nacht“ auch Fenster."
+          "description": "Für diesen unabhängigen Skill brauchst du ein VELUX ACTIVE Konto und ein Gateway. Alexa erkennt jeden Rollladen einzeln. Bei einem Zuhause mit einem Gateway kannst du beim Verknüpfen auch die Szenen „VELUX Morgen“ und „VELUX Nacht“ freigeben. Sie öffnen oder schließen alle Rollläden und Rollos. Je nach Einstellung schließt „VELUX Nacht“ auch Fenster."
         }
       },
       "category": "SMART_HOME",

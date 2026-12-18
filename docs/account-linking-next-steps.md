@@ -8,17 +8,20 @@ Leave any existing **VELUX Verbindungstest** link in place. Its
 ## Enable and test the native scenes
 
 1. In VELUX ACTIVE, review **Settings → Scenarios**. Both actions affect all
-   shutters and blinds. Good night can also close roof windows. Check the
+   shutters and blinds. VELUX Night can also close roof windows. Check the
    [VELUX settings](https://info.velux.ch/de-ch/velux-active-support) before activation.
-2. Disable and re-enable **Velux Smart Home Skill** in Alexa. Existing links
-   allow discovery only. Sign in, check the optional scene permission on the
-   device review page and confirm. Linking and discovery send no movement commands.
+2. If you already opted in to scenes, keep the link and run discovery again
+   to refresh their names. Renaming a scene preserves its ID and permission.
+   If Alexa keeps the old names, follow the [rediscovery steps below](#test-individual-shutters-with-an-existing-link).
+   For a discovery-only link, disable and re-enable **Velux Smart Home Skill**,
+   sign in, check the optional scene permission and confirm. Linking and
+   discovery send no movement commands.
 3. Check discovery for the gateway, individual shutters and two scenes. If
    necessary, ask Alexa to discover devices. The review language determines the scene names.
-4. With the devices in view and clear to move, try **“Alexa, activate Good morning”**
-   or **“Alexa, activate Good night”**. In German, use **„Alexa, aktiviere Guten Morgen“**
-   or **„Alexa, aktiviere Gute Nacht“**. Compare the result with the VELUX app.
-   To use just the greeting, assign a voice trigger to the corresponding scene
+4. With the devices in view and clear to move, try **“Alexa, activate VELUX Morning”**
+   or **“Alexa, activate VELUX Night”**. In German, use **„Alexa, aktiviere VELUX Morgen“**
+   or **„Alexa, aktiviere VELUX Nacht“**. Compare the result with the VELUX app.
+   Alexa may answer a greeting itself. For another phrase, assign a voice trigger to the scene
    in an [Alexa routine](https://digprjsurvey.amazon.com/csad/help/node/GJWYQVSUF3W9V7N9).
 
 The hosted Lambda logs `scenesAvailable` and the number of scenes returned during
@@ -90,8 +93,12 @@ The deployment changed no DNS records or existing account links.
 The automated checks used no VELUX account. In a separate Alexa app test on
 December 18, the tester confirmed that first-time account linking succeeded.
 Version 9 returned all expected roller shutters and zero unknown motors.
-The tester confirmed the inventory. Live scene activation, renewal and
-unlinking remain unconfirmed for that account.
+The tester confirmed the inventory. After relinking with permission on version 10,
+discovery also returned both scenes. Alexa answered the German greeting itself.
+No scene directive reached the skill during that attempt. Version 11 added VELUX
+to the scene names. Comparing the two builds with the same simulated link
+confirmed that all endpoint IDs remained stable. Staging discovery again
+returned both scenes and all expected shutters.
 
 ## 3. Implementation and regression tests
 

@@ -1,7 +1,7 @@
 # Alexa Smart Home skill for VELUX ACTIVE
 
 This TypeScript skill links VELUX ACTIVE to Alexa. Staging discovers gateways
-and individual roller shutters. **Good morning** and **Good night** are optional
+and individual roller shutters. **VELUX Morning** and **VELUX Night** are optional
 native VELUX scenes. Individual position reporting and control are still pending.
 
 For first-time linking, use **Velux Smart Home Skill** under **Your Skills → Dev**
@@ -29,13 +29,14 @@ Each activation sends one command to the gateway. No Alexa group is needed.
 
 | English | German | Gateway scenario | Effect |
 | --- | --- | --- | --- |
-| Good morning | Guten Morgen | `wake_up` | Raise all shutters and blinds |
-| Good night | Gute Nacht | `bedtime` | Lower all shutters and blinds and optionally close windows |
+| VELUX Morning | VELUX Morgen | `wake_up` | Raise all shutters and blinds |
+| VELUX Night | VELUX Nacht | `bedtime` | Lower all shutters and blinds and optionally close windows |
 
 The gateway follows its current [VELUX scenario settings](https://info.velux.ch/de-ch/velux-active-support).
-Review them before testing, especially the window option. **Existing links stay
-read-only.** To enable scenes, relink once and check the optional box on the
-device review page. See the [staging steps](docs/account-linking-next-steps.md).
+Review them before testing, especially the window option. **Discovery-only
+links stay read-only.** To enable scenes, relink once and check the optional box
+on the device review page. If you already enabled scenes, run discovery again
+to refresh the names. See the [staging steps](docs/account-linking-next-steps.md).
 
 On December 18, 2026, offline inspection of the [verified Android release](#check-the-velux-active-android-release)
 3.4.2.0 (791304200) traced the two dashboard actions through `ApplyScenarioAction`

@@ -535,7 +535,7 @@ test("consenting to native scenes adds two endpoints for 11 shutters and sends o
   const app = await pending(send);
   app.setRead(async () => [gateway, ...shutters]);
   const { page, confirm } = await app.review();
-  assert.match(page.body, /Guten Morgen.+Gute Nacht.+Fenster/);
+  assert.match(page.body, /VELUX Morgen.+VELUX Nacht.+Fenster/);
   assert.doesNotMatch(page.body, /private-| checked/);
   const scenes = /name="scenes" value="([^"]+)"/.exec(page.body)![1]!;
   assert.equal((await app.post({ ...confirm, scenes: "yes" })).status, 400);
@@ -549,7 +549,7 @@ test("consenting to native scenes adds two endpoints for 11 shutters and sends o
   assert.equal(entries.length, 14);
   assert.equal(entries.filter(e => e.displayCategories.includes("EXTERIOR_BLIND")).length, 11);
   const actions = entries.filter(e => e.displayCategories.includes("SCENE_TRIGGER"));
-  assert.deepEqual(actions.map(action => action.friendlyName), ["Guten Morgen", "Gute Nacht"]);
+  assert.deepEqual(actions.map(action => action.friendlyName), ["VELUX Morgen", "VELUX Nacht"]);
   assert.deepEqual(actions[0]!.capabilities, [
     { type: "AlexaInterface", interface: "Alexa.SceneController", version: "3", supportsDeactivation: false },
     { type: "AlexaInterface", interface: "Alexa", version: "3" },

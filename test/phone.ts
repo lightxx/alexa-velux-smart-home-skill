@@ -244,7 +244,7 @@ async function hostedSetup(t: TestContext, locale: "de-AT" | "en-US") {
   await page.getByRole("heading", { name: labels.devices }).waitFor();
   assert.deepEqual(posts, [origin]);
   assert.equal(reads, 1);
-  const scenes = page.getByRole("checkbox", { name: en ? /Good morning.*Good night.*windows/ : /Guten Morgen.*Gute Nacht.*Fenster/ });
+  const scenes = page.getByRole("checkbox", { name: en ? /VELUX Morning.*VELUX Night.*windows/ : /VELUX Morgen.*VELUX Nacht.*Fenster/ });
   assert.equal(await scenes.isChecked(), false);
   assert.equal(await scenes.evaluate(el => el.hasAttribute("required")), false);
   assert.equal(await page.locator('input[type="password"]').count(), 0);
