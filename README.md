@@ -28,8 +28,8 @@ CSS in each Lambda bundle, so the browser needs no scripts or extra asset reques
 ## How first-time account linking works
 
 The [standard Lambda](src/lambda.ts) implements first-time sign-in on **the skill's own setup
-page**. This flow has been tested with synthetic accounts and a simulated provider. The hosted stack
-is deployed to staging. End-to-end verification in the Alexa app is still pending.
+page**. It runs in a separate staging environment. End-to-end verification in the Alexa app
+is still pending.
 
 1. **Consent.** Alexa opens the localized setup page at `GET /oauth/authorize`. The user allows
    the device lookup and submits their VELUX email and password with **Sign in** or **Anmelden**.
@@ -63,7 +63,11 @@ cover duplicate submissions, outages, consent, preview, cancellation, and gatewa
 The [broker tests](test/auth.test.ts) check that concurrent requests share a refresh and
 that a fresh broker can read rotated tokens from encrypted storage.
 
-**Live provider check on December 17, 2026.** A test account signed in through the community
+**Hosted staging on December 18, 2026.** Five [sign-in page and cancellation checks](https://github.com/lightxx/alexa-velux-smart-home-skill/pull/8)
+passed. They covered English, German, language preferences, and the English fallback.
+The checks used no VELUX credentials and stopped before reaching Amazon.
+
+**Local live check on December 17, 2026.** A test account signed in through the community
 Python client on macOS. The provider issued a bearer token valid for 10,800 seconds. Two
 read-only `POST /api/homesdata` requests returned the same set of VELUX gateways. Between
 requests, the test advanced only the in-memory TypeScript broker's clock to trigger a real
@@ -75,8 +79,10 @@ access through the local broker.
 The [deployment guide](docs/hosted-deployment.md) explains how to use
 [`scripts/hosted-deploy.sh`](scripts/hosted-deploy.sh) to create a separate AWS CloudFormation
 stack. It has its own API Gateway routes, Lambda function, DynamoDB table, and KMS key.
-The stack creates an empty Secrets Manager secret. Configure the Alexa and provider clients
-there before testing with a separate staging skill. The private invitation skill stays in place.
+The stack creates an empty Secrets Manager secret for the Alexa and provider client settings.
+For VELUX ACTIVE on Netatmo, `provider.userPrefix` applies to sign-in and
+`provider.appVersion` applies to both sign-in and token renewal. The private invitation
+skill keeps its own configuration.
 
 The [staging checklist](docs/account-linking-next-steps.md) covers cancellation, first-time
 linking, gateway discovery before and after token renewal, and unlinking in the Alexa app.
