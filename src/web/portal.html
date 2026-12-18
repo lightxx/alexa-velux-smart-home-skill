@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="{{language}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{title}} · Velux Smart Home Skill</title>
+  <style>{{>style}}{{>portalStyle}}</style>
+</head>
+<body>
+  <header class="bar">
+    <a class="wordmark" href="/">{{#icons.roof}}{{>icon}}{{/icons.roof}}Velux Smart Home Skill</a>
+    {{#home}}
+      {{#signedIn}}<a class="manage" href="/portal/status">{{copy.manage}}</a>{{/signedIn}}
+      {{^signedIn}}<form method="post" action="/portal/manage">
+        <button class="manage" name="action" value="manage">{{copy.manage}}</button>
+      </form>{{/signedIn}}
+    {{/home}}
+  </header>
+  {{#home}}
+  <main class="landing">
+    <section class="hero">
+      <div class="intro">
+        <h1>{{title}}</h1>
+        <p>{{copy.description}}</p>
+        <a class="primary" href="/portal/start">{{copy.connect}}{{#icons.arrow}}{{>icon}}{{/icons.arrow}}</a>
+        <a class="app" href="#app">{{copy.appOption}}</a>
+      </div>
+      {{>panorama}}
+    </section>
+    <section class="steps">
+      <h2>{{copy.steps}}</h2>
+      <ol>
+        <li><div><h3>{{copy.login}}</h3><p>{{copy.loginDetail}}</p></div></li>
+        <li><div><h3>{{copy.devices}}</h3><p>{{copy.deviceDetail}}</p></div></li>
+        <li><div><h3>{{copy.approve}}</h3><p>{{copy.approveDetail}}</p></div></li>
+      </ol>
+    </section>
+    <section class="questions">
+      <h2>{{copy.help}}</h2>
+      <div>
+        <div id="app" tabindex="-1"><h3>{{copy.appOption}}</h3><p>{{copy.appHelp}}</p></div>
+        <details><summary>{{copy.support}}</summary><p>{{copy.supportDetail}}</p></details>
+        <details><summary>{{copy.privacy}}</summary><p>{{copy.privacyDetail}}</p></details>
+      </div>
+    </section>
+  </main>
+  {{/home}}
+  {{#message}}
+  <main class="result">
+    {{#linked}}<span class="seal">{{#icons.check}}{{>icon}}{{/icons.check}}</span>{{/linked}}
+    <h1>{{title}}</h1>
+    <p>{{detail}}</p>
+    {{#existing}}<aside>{{copy.existing}}</aside>{{/existing}}
+    {{#unlinked}}<a class="primary" href="/portal/start">{{copy.connect}}{{#icons.arrow}}{{>icon}}{{/icons.arrow}}</a>{{/unlinked}}
+    {{#pending}}<a class="primary" href="/portal/status">{{copy.refresh}}</a>{{/pending}}
+    {{#linked}}
+    <form action="/portal/status" method="post">
+      <input type="hidden" name="proof" value="{{proof}}">
+      <button class="outline" type="submit" name="action" value="review">{{copy.review}}</button>
+    </form>
+    {{/linked}}
+    {{#confirm}}
+    <form action="/portal/status" method="post">
+      <input type="hidden" name="proof" value="{{proof}}">
+      <button class="primary danger" type="submit" name="action" value="disable">{{copy.disable}}</button>
+    </form>
+    <a href="/portal/status">{{copy.keep}}</a>
+    {{/confirm}}
+    {{#end}}
+    <form class="logout" action="/portal/status" method="post">
+      <small>{{copy.duration}}</small>
+      <input type="hidden" name="proof" value="{{end}}">
+      <button class="secondary" type="submit" name="action" value="end">{{copy.end}}</button>
+    </form>
+    {{/end}}
+    {{^confirm}}<a href="/">{{copy.homeLink}}</a>{{/confirm}}
+  </main>
+  {{/message}}
+  <footer>{{copy.project}}</footer>
+</body>
+</html>

@@ -2,14 +2,15 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { Broker, InvalidGrant } from "../src/broker.js";
-import { parseHomesData } from "../src/inventory.js";
+import { parseHomesData, readHomesData, shutterSet } from "../src/inventory.js";
+import { createShutterClient } from "../src/shutter-api.js";
 import { endpointSeeds } from "../src/endpoint-identity.js";
 import { hostedEndpoints } from "../src/shutters.js";
 import { hash, nowSeconds, random, type ProviderTokens } from "../src/store.js";
 import { MemoryStore, EphemeralVault } from "./local.js";
 
 async function provider(refresh?: string): Promise<ProviderTokens> {
-  const operation = refresh ? "refresh" : "login";
+  const operation = refresh ? "refresh" : process.argv.includes("--positions") ? "positions" : "login";
   const child = spawn(".venv/bin/python", ["-I", "tools/live_provider.py", operation], {
     stdio: ["pipe", "ignore", "ignore", "pipe"], timeout: 520_000,
   });
@@ -48,6 +49,26 @@ async function discover(store: MemoryStore, link: string, bearer: string) {
 
 async function run() {
   const first = await provider();
+  if (process.argv.includes("--positions")) {
+    // One status snapshot per home. Never send a setpoint or print any readings.
+    const entries = parseHomesData(await readHomesData(first.access));
+    const targets = entries.flatMap(entry => entry.kind === "Rollladen" && entry.drive ?
+      [{ ...entry.drive, motorId: entry.shutterId }] : []);
+    const eligible = !!shutterSet(entries);
+    console.log({ shutters: entries.filter(e => e.kind === "Rollladen").length, routable: targets.length, eligible });
+    if (!eligible) throw new Error();
+    const { readHome } = createShutterClient();
+    let positions = 0;
+    for (const home of new Set(targets.map(t => t.homeId))) {
+      const position = await readHome(first.access, home, AbortSignal.timeout(6000));
+      for (const target of targets) if (target.homeId === home) {
+        position(target);
+        positions++;
+      }
+    }
+    console.log({ positions, movementRequests: 0 });
+    return;
+  }
   let time = nowSeconds();
   let refreshes = 0;
   const store = new MemoryStore();

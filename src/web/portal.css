@@ -1,0 +1,64 @@
+:root {
+  --ink: #103c3b;
+  --line: #d3e2dd;
+  --panel: #e5f3ed;
+  --mist: #d3eee3;
+  --paper: #fcfdfb;
+}
+body { background:var(--paper); color:var(--ink); }
+.bar, .landing, footer { width:min(90%, 69rem); margin:0 auto; padding:0; }
+.landing { max-width:none; }
+.bar { justify-content:space-between; min-height:5.75rem; }
+.wordmark, .manage { color:var(--ink); text-decoration:none; }
+.wordmark { display:flex; align-items:center; gap:.68rem; padding:0; font-size:1.04rem; letter-spacing:-.03em; font-weight:750; }
+.wordmark svg { background:var(--ink); color:var(--paper); width:2.35rem; height:2.35rem; padding:.46rem; border-radius:.7rem; }
+.manage, .outline { border:1px solid var(--line); cursor:pointer; padding:.7rem 1rem; border-radius:.75rem; font-size:.94rem; font-weight:600; background:none; color:inherit; }
+.manage:hover, .outline:hover { background:var(--panel); }
+.hero { display:grid; grid-template-columns: 1fr 1.08fr; overflow:hidden; border-radius:1.7rem; background:var(--panel); }
+.intro { padding:clamp(2rem,4.6vw,4rem) 1rem clamp(2rem,4.6vw,4rem) clamp(2rem,4.6vw,4rem); align-self:center; }
+.hero h1 { margin:0; font-size:clamp(2.65rem,5vw,4.3rem); max-width:12ch; text-wrap:balance; letter-spacing:-.055em; line-height:1.03; }
+.hero p { font-size:1.075rem; line-height:1.55; max-width:24rem; margin:1.15rem 0 1.8rem; }
+.hero .primary, .app { width:fit-content; }
+.hero .primary { padding:.95rem 1.35rem; font-weight:680; }
+.app { padding:1.1rem 0 0; font-size:.91rem; }
+.panorama { width:100%; height:100%; min-height:0; }
+.steps, .questions { margin:3rem 0; padding:0 1rem; }
+.landing h2 { font-size:1.6rem; letter-spacing:-.04em; line-height:1.15; margin:0 0 1.5rem; }
+.landing h3, summary { font-size:1.04rem; font-weight:680; letter-spacing:-.02em; margin:0; }
+.landing :is(li,.questions) p { font-size:.975rem; line-height:1.55; margin:.4rem 0 0; }
+ol { display:grid; grid-template-columns:repeat(3, 1fr); padding:0; margin:0; gap:2.2rem; counter-reset:step; }
+ol li { padding:0; gap:1rem; align-items:flex-start; border:0; }
+ol li::before { counter-increment:step; content:counter(step); display:grid; place-items:center; background:var(--mist); flex:none; border-radius:50%; font-weight:700; font-size:.95rem; width:2.1rem; height:2.1rem; }
+.questions { display:grid; grid-template-columns:1fr 2fr; gap:1rem; border-top:1px solid var(--line); padding-top:2.5rem; }
+#app { padding-bottom:1.2rem; scroll-margin-top:2rem; }
+#app:target { outline:2px solid currentColor; outline-offset:.6rem; border-radius:.4rem; }
+details { border-top:1px solid var(--line); padding:1rem 0; }
+summary { cursor:pointer; }
+footer { border-top:1px solid var(--line); padding:1.4rem 0 2rem; font-size:.87rem; }
+.result { margin:clamp(1rem, 8vh, 6rem) auto; }
+.seal { display:inline-grid; place-items:center; padding:.9rem; border-radius:50%; background:var(--mist); margin-bottom:.55rem; }
+.logout { border-top:1px solid var(--line); padding-top:1rem; margin-top:1.4rem; text-align:center; }
+.danger, .danger:hover { color:white; background:#a3362d; }
+@media (max-width: 900px) {
+  ol, .questions { grid-template-columns:1fr; gap:1.3rem; }
+  .steps, .questions { padding-inline:.5rem; margin:2rem 0; }
+  .questions h2 { margin:0; }
+}
+@media (max-width: 730px) {
+  .hero { display:flex; flex-direction:column; border-radius:1.2rem; }
+  .hero h1 { max-width:14ch; font-size:clamp(2.05rem,9vw,3rem); }
+  .hero p { margin:.85rem 0 1.15rem; font-size:1rem; }
+  .hero .primary, .app { width:100%; }
+  .app { font-size:.89rem; }
+  .intro { padding:1.6rem 1.35rem .7rem; width:100%; }
+  .panorama { height:auto; margin-top:-1rem; pointer-events:none; }
+  .bar { min-height:4.7rem; }
+  .wordmark { font-size:.88rem; text-align:left; line-height:1.2; gap:.45rem; max-width:9.6rem; }
+  .wordmark svg { width:1.9rem; height:1.9rem; padding:.38rem; }
+  .manage { font-size:.8rem; line-height:1.2; padding:.5rem; max-width:8rem; }
+  .landing h2 { font-size:1.35rem; }
+}
+@media (prefers-color-scheme: dark) {
+  :root { --ink:#e7f6f1; --line:#324944; --paper:#0c1a1b; --panel:#163332; --mist:#234a43; }
+  .panorama { filter:brightness(.83); }
+}

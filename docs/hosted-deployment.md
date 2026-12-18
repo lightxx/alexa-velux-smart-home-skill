@@ -113,13 +113,14 @@ output from step 1.
 - `alexa.redirects` are Alexa's callback URLs, copied exactly from the skill's
   account-linking page (regional `layla`/`pitangui`/`alexa.amazon.co.jp` hosts).
 - The `provider` values come from your registered VELUX/Netatmo client. Set
-  `provider.scope` to the permissions needed to read homes; this is independent
-  of Alexa's `devices` scope.
+  `provider.scope` to the permissions needed to read homes and positions and
+  send the selected device commands. This is independent of Alexa's `devices` scope.
 - `provider.userPrefix` / `provider.appVersion` are optional extra form fields for
   the Netatmo token endpoint. VELUX ACTIVE accounts sign in with
   `user_prefix=velux` and an `app_version`; omit both for a provider that doesn't
   need them. The hosted scene handler also uses `provider.appVersion` in
-  gateway requests. Without it, the review page offers discovery only.
+  gateway requests. Without it, the review page omits native scenes.
+  Individual control has its own [permission and test steps](account-linking-next-steps.md#test-individual-controls).
   A user must explicitly opt in before Alexa can activate either scene.
   Follow the [scene test steps](account-linking-next-steps.md#enable-and-test-the-native-scenes)
   after updating the hosted Lambda and the two development skill descriptions.

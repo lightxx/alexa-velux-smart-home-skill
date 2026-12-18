@@ -1,7 +1,7 @@
 import { InvalidGrant } from "./broker.js";
 import { hash } from "./store.js";
 
-type Module = { type: string; id: string; name?: string; velux_type?: string; room_id?: string };
+type Module = { type: string; id: string; name?: string; velux_type?: string; room_id?: string; bridge?: unknown };
 type Room = { id: string; name?: string; module_ids?: string[] };
 
 export type Device = {
@@ -14,7 +14,7 @@ export type Device = {
 
 export type DirectoryEntry = Omit<Device, "kind"> & (
   { kind: "Gateway"; gatewayId: string; homeId?: string; timezone?: string; identity?: string } |
-  { kind: "Rollladen"; shutterId: string; identity?: string } |
+  { kind: "Rollladen"; shutterId: string; identity?: string; drive?: { homeId: string; bridgeId: string } } |
   { kind: Exclude<Device["kind"], "Gateway" | "Rollladen"> }
 );
 
@@ -42,11 +42,12 @@ function label(value: unknown, id?: string) {
   return Array.from(name).slice(0, 100).join("");
 }
 
-export async function readHomesData(access: string, transport: typeof fetch = fetch): Promise<unknown> {
+export async function readHomesData(access: string, transport: typeof fetch = fetch, deadline?: AbortSignal): Promise<unknown> {
   if (!access.trim() || /\s/.test(access)) throw new InvalidGrant();
+  const timeout = AbortSignal.timeout(4000);
   const reply = await transport("https://api.netatmo.com/api/homesdata", {
     method: "POST", headers: { authorization: "Bearer " + access },
-    redirect: "error", signal: AbortSignal.timeout(4000),
+    redirect: "error", signal: deadline ? AbortSignal.any([deadline, timeout]) : timeout,
   });
   if (reply.status === 401 || reply.status === 403) throw new InvalidGrant();
   if (!reply.ok) throw new Error("Inventory unavailable");
@@ -90,6 +91,7 @@ export function parseHomesData(payload: unknown): DirectoryEntry[] {
   if (errors !== undefined && (!Array.isArray(errors) || errors.length)) throw new Error("Partial inventory");
   const entries: DirectoryEntry[] = [];
   const seen = new Set<string>();
+  const ambiguous = new Set<string>();
   for (const [i, home] of homes.entries()) {
     if (!record(home)) throw new Error("Invalid home");
     const modules = home.modules === undefined ? [] : home.modules;
@@ -98,9 +100,11 @@ export function parseHomesData(payload: unknown): DirectoryEntry[] {
         !Array.isArray(rooms) || !rooms.every(validRoom)) throw new Error("Invalid inventory");
     const homeName = homes.length > 1 ? label(home.name) || (i + 1) : "";
     const identity = homeIdentity(payload.body.user, home.id);
+    const gateways = modules.filter(m => m.type === "NXG").map(m => m.id);
     for (const m of modules) {
-      if (!/^NX[A-Z]$/.test(m.type) || seen.has(m.id)) continue;
+      if (seen.has(m.id)) { ambiguous.add(m.id); continue; }
       seen.add(m.id);
+      if (!/^NX[A-Z]$/.test(m.type)) continue;
       const room = rooms.find(r => m.room_id && r.id === m.room_id) ??
         rooms.find(r => r.module_ids?.includes(m.id));
       const display = { name: label(m.name, m.id), home: homeName, room: label(room?.name, room?.id) };
@@ -109,12 +113,32 @@ export function parseHomesData(payload: unknown): DirectoryEntry[] {
         ...(identity && { identity }),
         ...(homes.length === 1 && typeof home.id === "string" && { homeId: home.id }),
         ...(typeof home.timezone === "string" && { timezone: home.timezone }) });
-      else if (type === "Rollladen") entries.push({ ...display, kind: type, shutterId: m.id,
-        ...(identity && { identity }) });
+      else if (type === "Rollladen") {
+        // Never substitute a different gateway for an explicit bridge.
+        const bridgeId = m.bridge === undefined && gateways.length === 1 ? gateways[0] : m.bridge;
+        const drive = identity && typeof home.id === "string" && typeof bridgeId === "string" &&
+          gateways.includes(bridgeId) ? { homeId: home.id, bridgeId } : undefined;
+        entries.push({ ...display, kind: type, shutterId: m.id, ...(identity && { identity }), ...(drive && { drive }) });
+      }
       else entries.push({ ...display, kind: type });
     }
   }
+  // Keep the existing discovery deduplication, but a repeated ID is unsafe to actuate.
+  for (const entry of entries) if (entry.kind === "Rollladen" && entry.drive &&
+    (ambiguous.has(entry.shutterId) || ambiguous.has(entry.drive.bridgeId))) delete entry.drive;
   return entries;
+}
+
+// Bind permission to exactly the reviewed motors and their routing. A single
+// digest keeps even large homes within the encrypted grant size limit.
+export function shutterSet(entries: readonly DirectoryEntry[]) {
+  const bindings: string[] = [];
+  for (const entry of entries) {
+    if (entry.kind !== "Rollladen") continue;
+    if (!entry.identity || !entry.drive) return;
+    bindings.push(JSON.stringify([entry.identity, entry.drive.homeId, entry.drive.bridgeId, entry.shutterId]));
+  }
+  if (bindings.length) return hash(JSON.stringify(bindings.sort()));
 }
 
 // Keep raw IDs separate from the display model. Never send provider objects to the browser.
@@ -129,7 +153,10 @@ export function projectInventory(entries: readonly DirectoryEntry[]) {
     ids.add(id);
     if (entry.kind === "Gateway") gatewayIds.push(id);
   }
-  for (const entry of entries) if (entry.kind === "Gateway" && entry.homeId) ids.add(entry.homeId);
+  for (const entry of entries) {
+    if (entry.kind === "Gateway" && entry.homeId) ids.add(entry.homeId);
+    if (entry.kind === "Rollladen" && entry.drive) ids.add(entry.drive.homeId);
+  }
   const display = (value: string) => ids.has(value.trim()) ? "" : label(value);
   const devices: Device[] = entries.map(({ name, kind, room, home }) =>
     ({ name: display(name), kind, room: display(room), home: typeof home === "number" ? home : display(home) }));

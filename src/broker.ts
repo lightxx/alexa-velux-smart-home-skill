@@ -4,7 +4,7 @@ import { Provider, Relink } from "./provider.js";
 import type { Language } from "./web/i18n.js";
 
 // Discover directives carry no setup locale. Keep it with the encrypted grant.
-type LinkedGrant = ProviderTokens & { language?: Language; sceneTarget?: string };
+export type LinkedGrant = ProviderTokens & { language?: Language; sceneTarget?: string; shutterSet?: string };
 
 export const ACCESS_SECONDS = 3600;
 const INACTIVE = 365 * 86400;
@@ -106,7 +106,7 @@ export class Broker {
 
   // Internal skill code only. Never return the provider bearer to an HTTP caller.
   async withAccess<T>(token: string,
-    use: (link: string, bearer: string, language: Language, sceneTarget?: string) => Promise<T>): Promise<T> {
+    use: (link: string, bearer: string, language: Language, sceneTarget?: string, shutterSet?: string) => Promise<T>): Promise<T> {
     if (!opaque.test(token)) throw new InvalidGrant();
     const { data: { link }, expiresAt } = await this.read("access", hash(token));
     for (let attempt = 0; attempt < 40; attempt++) {
@@ -124,12 +124,12 @@ export class Broker {
       const { sealed } = before.data;
       const current: LinkedGrant = JSON.parse(await this.vault.open("provider", link, sealed));
       const language = current.language ?? "en";
-      const { sceneTarget } = current;
+      const { sceneTarget, shutterSet } = current;
       if (current.expires > this.now() + 60) {
         // Decrypt may have raced an unlink or a concurrent refresh.
         if ((await this.read("link", link)).version !== before.version) continue;
         if (expiresAt <= this.now()) throw new InvalidGrant();
-        return use(link, current.access, language, sceneTarget);
+        return use(link, current.access, language, sceneTarget, shutterSet);
       }
 
       const lock = row("link", link, before.expiresAt, { sealed, refreshingUntil: this.now() + 15 });
@@ -145,12 +145,12 @@ export class Broker {
         await this.store.commit({ before: lock, after: row("link", link, before.expiresAt, { sealed }) });
         throw new TemporarilyUnavailable();
       }
-      const encrypted = await this.vault.seal("provider", link, JSON.stringify({ ...next, language, sceneTarget }));
+      const encrypted = await this.vault.seal("provider", link, JSON.stringify({ ...next, language, sceneTarget, shutterSet }));
       if (!await this.store.commit({
         before: lock, after: row("link", link, before.expiresAt, { sealed: encrypted }),
       })) throw new InvalidGrant();
       if (expiresAt <= this.now()) throw new InvalidGrant();
-      return use(link, next.access, language, sceneTarget);
+      return use(link, next.access, language, sceneTarget, shutterSet);
     }
     throw new TemporarilyUnavailable();
   }

@@ -10,10 +10,11 @@ stored, logged or returned to Alexa, and appears only on this page. There is no
 separate skill account, registration, passkey, test code or desktop helper in
 this flow.
 
-This is the target flow for the [standard Lambda](../src/lambda.ts). The
-existing [private deployment](../src/development.ts) still uses test invitations.
-Its live test established device access for an existing grant. First-time
-provider sign-in still needs a live test.
+The [standard Lambda](../src/lambda.ts) supports this flow. The
+[staging test](account-linking-next-steps.md#2-staging-checks-on-december-18-2026)
+confirmed first-time linking, discovery and individual shutter controls.
+The [private deployment](../src/development.ts) still uses test invitations
+for an existing grant.
 
 ## What you need to do for issue #1
 
@@ -187,8 +188,8 @@ private configuration.
 - Set `provider.issuer` and `provider.token` to the registered HTTPS values
   without embedded credentials, query strings or fragments. Use the provider's
   client ID and secret. Set `provider.scope` to the space-separated permissions
-  needed to read the account's homes. Alexa's `devices` scope is independent of
-  those permissions.
+  needed to read homes, read positions and operate the selected devices.
+  Alexa's `devices` scope is independent of those permissions.
 - `provider.userPrefix` and `provider.appVersion` are optional. Leave them empty
   or omit them for a provider that does not need them. When set, each may contain
   up to 64 letters, digits and `._-`.
@@ -223,9 +224,10 @@ private configuration.
    is valid. Each preview replaces the previous confirmation value. Only a
    successful preview with a gateway offers **Konto verknüpfen**. Cancellation
    deletes the pending session. The service stores no device names. An eligible
-   preview also offers a separate, optional checkbox for both native scenes.
-   The pending review holds a hash of the home and gateway IDs. Only explicit
-   opt-in with the latest proof adds this hash to the encrypted grant.
+   preview offers independent options for individual shutter control and
+   the two native scenes. The pending review holds separate hashes of the
+   shutter routes and the scene gateway. Only explicit opt-in with the
+   latest proof adds the corresponding hash to the encrypted grant.
 5. **Return to Alexa.** Confirmation consumes the pending review and issues
    a single-use broker code in one transaction. Alexa has 120 seconds to submit
    `grant_type=authorization_code`, `code`, `redirect_uri` and `code_verifier`.
@@ -245,6 +247,8 @@ and Alexa receive none of those fields.
 | Alexa redemption | `link` | A transaction consumes the code and stores the sealed grant. Separate `access` and `refresh` rows keyed by hashes of the Alexa tokens reference the link. |
 | Provider renewal | `link` | The broker encrypts the renewed grant and replaces the previous ciphertext. The next invocation can load the new access token, effective refresh token and expiry from the same link. |
 | Native scene command | `activation` | A hash of link, scene endpoint and Alexa message ID suppresses duplicate commands. The record expires after five minutes and contains only an optional acceptance timestamp. |
+| Individual shutter command | `movement` | A hash of link and message ID suppresses retries for five minutes. The record contains a command digest and, on success, the requested percentage and acknowledgement time. |
+| Concurrent motor requests | `motorLock` | A conditional reservation keyed by a home and motor digest serializes commands. It is released after the request and expires after ten seconds if interrupted. |
 | Hosted endpoint naming | `identity` | An opaque seed persists across unlinking. Its key is a digest of the VELUX home ID and the available provider account identity. It carries no credentials or permissions. |
 
 ## Where authentication ends and device retrieval begins
@@ -258,8 +262,8 @@ display labels from raw IDs. The private invitation skill returns gateway IDs.
 The hosted skill keeps the gateway internal and returns an opaque ID and
 display name for each roller shutter. Duplicate names can include a room label. The confirmation
 language supplies the fallback for unnamed shutters. Older grants without a
-language use English and remain valid. Grants without the scene opt-in retain
-discovery only. Provider token renewal preserves consent and the chosen language.
+language use English and remain valid. Grants without either opt-in retain
+discovery only. Provider token renewal preserves both choices and the language.
 
 The [naming code](../src/endpoint-identity.ts) uses the home ID plus the
 provider user ID from `homesdata`, falling back to the normalized provider email
@@ -268,8 +272,22 @@ the key. The first authenticated discovery adopts the existing random link ID as
 the naming seed to preserve version 11 endpoints. Conditional creation prevents
 concurrent discoveries from replacing the seed. The seed has no expiration.
 Revocation deletes the authorization independently. A later link for the same
-identity uses the seed to reconstruct endpoint IDs and must grant its own scene
-permission. Preserve these records when migrating the table.
+identity uses the seed to reconstruct endpoint IDs and must grant its own
+permissions. Preserve these records when migrating the table.
+
+For [individual control](../src/shutter-control.ts), discovery and every
+directive compare the signed-in inventory against the approved set of account,
+home, gateway and shutter bindings. The provider's `bridge` must identify a
+gateway in that home. If the field is absent, only a single gateway in the
+home qualifies. The [provider adapter](../src/shutter-api.ts) posts the home
+ID to `https://api.netatmo.com/api/homestatus` and reads the selected motor's
+`current_position`. A command sends only that motor's ID, bridge and integer
+`target_position` under its home to `https://api.netatmo.com/api/setstate`.
+This follows the [community shutter implementation](https://github.com/Niek/ha-velux-active/blob/5c91f6db0b5097104e4b436f27f4f3ae320d0309/custom_components/velux_active/cover.py#L148-L208)
+and pyatmo 9.9.4. No gateway-wide fallback is attempted. The gateway's
+`locked` flag represents home mode. The handler never changes it. A busy
+or calibrating device, a gateway in transition, an explicit motor lock or
+an unreachable motor prevents the command. The provider can reject a request.
 
 For a [scene activation](../src/scenes.ts), the broker validates the Alexa
 endpoint bearer. The handler checks that the current link permits scenes,

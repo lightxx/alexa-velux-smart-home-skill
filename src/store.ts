@@ -19,15 +19,22 @@ export interface Flow {
   browser: string;
   verifier: string;
 }
+// Website setup has no incoming Alexa redirect, state or PKCE challenge.
+export interface WebsiteFlow { website: true; browser: string }
 interface Records {
   invite: PriorLink;
   pairing: { prior: PriorLink; reviewed: boolean; notice: string };
   // Only completed rejections count. The row version identifies the sole active request.
   flow: { sealed: string; attempts?: number; inFlight?: true };
-  consent: { flow: string; sealed: string; notice: string; proofHash?: string; sceneTarget?: string };
+  consent: { flow: string; sealed: string; notice: string; proofHash?: string; sceneTarget?: string; shutterSet?: string };
+  amazon: { sealed: string; grant?: string };
+  dashboard: { sealed: string };
+  customer: { link: string };
   code: { redirect: string; challenge: string; link: string; sealed: string; prior?: PriorLink };
   link: { sealed: string; refreshingUntil?: number };
   activation: { acceptedAt?: string };
+  movement: { command: string; accepted?: { value: number; time: string } };
+  motorLock: Record<string, never>;
   // A persistent naming seed, separate from revocable Alexa grants.
   identity: { seed: string };
   access: { link: string };
@@ -50,7 +57,7 @@ export interface Store {
   read<K extends Kind>(kind: K, id: string): Promise<Row<K> | undefined>;
   commit(...changes: Change[]): Promise<boolean>;
 }
-export type Purpose = "flow" | "consent" | "provider";
+export type Purpose = "flow" | "consent" | "provider" | "amazon" | "dashboard";
 export interface Vault {
   seal(purpose: Purpose, id: string, value: string): Promise<string>;
   open(purpose: Purpose, id: string, sealed: string): Promise<string>;

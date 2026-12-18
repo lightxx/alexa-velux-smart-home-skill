@@ -24,7 +24,7 @@ export interface AlexaConfig {
   redirects: string[];
 }
 
-const securityHeaders = {
+export const securityHeaders = {
   "cache-control": "no-store",
   "pragma": "no-cache",
   "referrer-policy": "no-referrer",

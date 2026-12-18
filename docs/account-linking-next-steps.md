@@ -33,6 +33,57 @@ roller shutter and a configured provider app version. A different gateway
 requires fresh consent. An accepted command means VELUX accepted the activation.
 Only a physical check can confirm the final positions.
 
+## Test individual controls
+
+**Verified locally on December 18, 2026.** A locally generated
+`Alexa.RangeController.AdjustRangeValue` with a delta of −20 reached the
+real provider through the individual handler. A single write returned HTTP 200
+and the tester confirmed the direction. The first status reads showed the
+new target of 80% with the old position of 100%. A subsequent read returned
+80% for both. The gateway reported `locked: true`, `busy: false` and
+`calibrating: false` before movement. The handler left the home mode alone.
+This exercise did not go through an Echo, the Alexa service or AWS.
+
+1. **Check the provider first.** On macOS with the [local live test](../README.md#optional-live-check-on-macos)
+   installed, run `npm run test:live -- --positions`. Enter test credentials
+   only in the native dialog. Confirm the shutter count matches the number
+   of readable positions. Stop if the account is ineligible or a read fails.
+   The December 18, 2026 check found 11 shutters, 11 valid routes and 11
+   positions. It sent zero movement requests.
+2. **Verify the deployment.** Hosted Lambda version 14 and portal version 4
+   introduced the separate shutter permission on staging. These changes use
+   the existing table, routes and Alexa scope. A deployment alone grants no
+   movement permissions.
+3. **Use a test link.** In the Alexa app, open the development skill and
+   link a test account. Leave a working home linked during unrelated tests.
+   Compare the list to VELUX ACTIVE. Select the checkbox for individual
+   movement and position queries. Leave scenes unchecked to test isolation.
+   An existing discovery-only or scene-only link needs a deliberate relink
+   for new permissions. Signing in to an already linked account in the portal
+   keeps its original grant.
+4. **Check discovery and position before moving anything.** Each reviewed
+   roller shutter should appear once with a percentage control. The gateway,
+   windows and interior blinds must have no individual controls. Check the
+   position in Alexa against VELUX ACTIVE and the actual shutter. The scale
+   runs from 0% open (closed) to 100% open. Stop on any mismatch.
+5. **Only with permission and the shutter in view**, check that its travel
+   path is clear and the local control is at hand. Use the name of one
+   shutter, choose a small change from its current position and confirm
+   that only that shutter moves. Wait for travel to finish before checking
+   the position again. If a response is uncertain, check the device before
+   repeating a command. The skill has no individual voice stop command.
+6. **Verify both locales.** For a shutter named West, try “Alexa, set West
+   to 40 percent” or “Alexa, stelle West auf 40 Prozent” if that position
+   is appropriate. Check open, close, raise and lower separately. Restore
+   the starting position. Record only outcomes and counts. Check another
+   state read after renewal and verify revocation on the test link.
+
+The individual checkbox requires a unique route for every listed shutter.
+Replacing a motor, changing a gateway assignment, adding or removing a
+shutter, or changing the account or home invalidates the reviewed set.
+Review the new inventory and grant fresh permission. Renaming and reordering
+the same motors preserve permissions.
+
 ## Test individual shutters with an existing link
 
 When upgrading to version 12, run discovery once **before unlinking**. The first
@@ -46,6 +97,9 @@ Ask **“Alexa, discover my devices”** or **“Alexa, suche nach Geräten”**
 with the current access token. Check **Devices** for each roller shutter.
 The hosted Lambda logs a `hosted.discovery` entry with
 counts of published gateways (zero), shutters, scenes and unclassified motors.
+`controllable` counts shutters with a range controller. A successful state
+query logs `hosted.directive ReportState StateReport` without naming the shutter
+or recording its position.
 `inventoryGateways` counts gateways found on the VELUX side. `homesReusingIds`
 counts homes using a seed from an earlier link. Device names, IDs and credentials
 stay out of that entry.
@@ -75,7 +129,7 @@ page. Opening the authorization URL directly returns an invalid request.
    Record separately whether the provider authorization remains active.
 
 Record pass or fail for each step in [issue #3](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/3). Omit passwords, tokens, device names
-and full callback URLs. Individual device control is a later milestone.
+and full callback URLs. Test movement separately using the checklist above.
 
 ## 2. Staging checks on December 18, 2026
 
@@ -127,6 +181,19 @@ token.
 After rediscovery on the existing link, Alexa listed each new scene once.
 The tester confirmed that **„Alexa, aktiviere Morgenlicht“** worked. Staging
 recorded one successful VELUX request. Abendruhe still needs a live test.
+
+Version 14 added individual control and position reports. The active hosted
+and portal bundles matched the tested builds. All six sign-in and cancellation
+checks passed. Invalid credentials were rejected for discovery, state queries
+and both range directives. A request above 100% returned `VALUE_OUT_OF_RANGE`.
+The development skill's English and German descriptions changed while its
+endpoints and account linking settings stayed the same.
+
+In the live Alexa test, discovery returned 11 controllable shutters and two
+scenes. The skill answered 13 `ReportState` requests and VELUX accepted a
+`SetRangeValue` command. The tester confirmed individual control by voice and
+in the app. The log records the operation and outcome, so it cannot establish
+which app interaction triggered a particular status request.
 
 ## 3. Implementation and regression tests
 

@@ -1,7 +1,7 @@
 <h1>{{t.signInTitle}}</h1>
 <p>{{t.signInHelp}}</p>
 {{#invalid}}<aside role="alert">{{t.signInError}}</aside>{{/invalid}}
-<form action="/oauth/authorize" method="post" autocomplete="on">
+<form action="/{{base}}/authorize" method="post" autocomplete="on">
   <input type="hidden" name="state" value="{{state}}">
   <label for="email">{{t.email}}</label>
   <input class="field" id="email" type="email" name="email" autocomplete="username" inputmode="email"
