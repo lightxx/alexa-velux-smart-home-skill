@@ -74,7 +74,7 @@ async function inviteFixture() {
 
 test("the device notice is mandatory before claiming an invite, reading devices or linking", async () => {
   const { digits, form, state, result, visit, submit } = await inviteFixture();
-  for (const values of [[], [""], ["false"], ["outdated"], [DEVICE_NOTICE, DEVICE_NOTICE]]) {
+  for (const values of [[], [""], ["false"], ["device-list-v1"], [DEVICE_NOTICE, DEVICE_NOTICE]]) {
     const body = new URLSearchParams({ state, invite: digits });
     for (const value of values) body.append("notice", value);
     const response = await form(body);

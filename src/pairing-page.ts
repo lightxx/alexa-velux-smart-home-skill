@@ -14,7 +14,7 @@ function render(language: Language, page: string, data: object, brand?: string) 
   const copy = translations[language];
   return Mustache.render(templates.layout, {
     language, brand: copy.brand(brand), t: copy.text, icons, noticeVersion: DEVICE_NOTICE, ...data,
-  }, { page, icon: templates.icon, notice: templates.notice, style: templates.style });
+  }, { page, icon: templates.icon, notice: templates.notice, disclaimer: templates.disclaimer, style: templates.style });
 }
 
 export function homePage(language: Language) {

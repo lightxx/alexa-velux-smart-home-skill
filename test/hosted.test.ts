@@ -178,7 +178,7 @@ test("the setup page enforces a current acknowledgment and credentials before si
   const creds = { email: account.email, password: account.password, notice: DEVICE_NOTICE };
   const invalid: Record<string, string>[] = [{}, { notice: DEVICE_NOTICE },
     { email: account.email, password: account.password }, { email: account.email, notice: DEVICE_NOTICE },
-    { password: account.password, notice: DEVICE_NOTICE }, { ...creds, notice: "old" },
+    { password: account.password, notice: DEVICE_NOTICE }, { ...creds, notice: "device-list-v1" },
     { ...creds, email: "has space" }, { ...creds, redirect_uri: redirect }];
   for (const values of invalid) assert.equal((await signIn(values)).status, 400);
   for (const browser of ["", "__Host-link=" + random()]) assert.equal((await signIn(creds, browser)).status, 400);
