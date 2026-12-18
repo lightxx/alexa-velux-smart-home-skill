@@ -2,6 +2,8 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { Broker, InvalidGrant } from "../src/broker.js";
+import { parseHomesData } from "../src/inventory.js";
+import { hostedEndpoints } from "../src/shutters.js";
 import { hash, nowSeconds, random, type ProviderTokens } from "../src/store.js";
 import { MemoryStore, EphemeralVault } from "./local.js";
 
@@ -26,18 +28,20 @@ async function provider(refresh?: string): Promise<ProviderTokens> {
   return { access: data.access, refresh: data.refresh ?? refresh, expires: data.expires };
 }
 
-async function discover(_link: string, bearer: string) {
+async function discover(link: string, bearer: string) {
   const result = await fetch("https://api.netatmo.com/api/homesdata", {
     method: "POST", redirect: "error", headers: { Authorization: "Bearer " + bearer },
     signal: AbortSignal.timeout(15000),
   });
-  const data = await result.json() as { body?: { homes?: { modules: { id: string; type: string }[] }[] } };
-  const homes = data.body?.homes;
-  if (!result.ok || !Array.isArray(homes)) throw new Error();
-  const gateways = homes.flatMap(h => h.modules).filter(m => m.type === "NXG").map(m => m.id).sort();
-  console.log({ discoveryHttp: result.status, homes: homes.length, gateways: gateways.length });
-  if (!gateways.length || gateways.some(id => !id)) throw new Error();
-  return gateways;
+  if (!result.ok) throw new Error();
+  const data = await result.json();
+  const entries = parseHomesData(data);
+  const endpoints = hostedEndpoints(link, entries, "en");
+  const gateways = endpoints.filter(e => e.displayCategories.includes("HUB")).length;
+  console.log({ discoveryHttp: result.status, homes: data.body.homes.length, gateways,
+    shutters: endpoints.length - gateways, unknownMotors: entries.filter(e => e.kind === "Antrieb").length });
+  if (!gateways) throw new Error();
+  return endpoints.map(e => e.endpointId).sort();
 }
 
 async function run() {
@@ -70,6 +74,6 @@ async function run() {
   } catch (error) {
     if (!(error instanceof InvalidGrant)) throw error;
   }
-  console.log("Same VELUX gateway set confirmed. Local unlink blocked further access.");
+  console.log("Same gateway and shutter IDs after refresh. Local unlink blocked further access.");
 }
 run().catch(() => { console.error("Live check incomplete. No raw error or token logged."); process.exitCode = 1; });

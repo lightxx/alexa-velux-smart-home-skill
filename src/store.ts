@@ -24,9 +24,10 @@ interface Records {
   pairing: { prior: PriorLink; reviewed: boolean; notice: string };
   // Only completed rejections count. The row version identifies the sole active request.
   flow: { sealed: string; attempts?: number; inFlight?: true };
-  consent: { flow: string; sealed: string; notice: string; proofHash?: string };
+  consent: { flow: string; sealed: string; notice: string; proofHash?: string; sceneTarget?: string };
   code: { redirect: string; challenge: string; link: string; sealed: string; prior?: PriorLink };
   link: { sealed: string; refreshingUntil?: number };
+  activation: { acceptedAt?: string };
   access: { link: string };
   refresh: { link: string };
 }

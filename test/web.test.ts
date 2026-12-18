@@ -96,7 +96,10 @@ test("translate counts, device kinds and unnamed homes, preserving and escaping 
   const devices = [gateway, gateway, window];
   const html = reviewPage("en", "state", devices, { brand: 'A "name" <b>', proof: "proof" });
   assert.match(html, /3 devices found/);
-  assert.match(html, /only the gateways/);
+  assert.match(html, /gateways and individual roller shutters/);
+  assert.match(reviewPage("en", "state", devices), /only the gateways/);
+  assert.match(reviewPage("de", "state", devices, { brand: "Test", proof: "proof" }),
+    /Gateways und die einzelnen Rollläden/);
   assert.match(html, /Home 2/);
   assert.match(html, /Süd &amp; West · Zuhause 2 · Roof window/);
   assert.match(html, /&lt;Fenster&gt;/);

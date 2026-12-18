@@ -1,74 +1,108 @@
-# First-time Alexa account linking — what to do next
+# Test first-time account linking in the Alexa app
 
-**The hosted sign-in page is the design.** The user enters their VELUX email and
-password on the skill's own setup page; the service exchanges them for a provider
-grant server-side, discards the password — never stored, logged or returned to
-Alexa — previews the account's devices and then links Alexa. This flow is
-implemented in [lambda.ts](../src/lambda.ts) and merged into `main`. What remains
-is to deploy it as an isolated staging stack and verify first-time linking in the
-Alexa app. Leave the working invitation skill running while you do.
+Use **Velux Smart Home Skill** in development. It supports English (UK) and
+German (DE) and opens the hosted staging sign-in page.
+Leave any existing **VELUX Verbindungstest** link in place. Its
+[invitation flow](../src/development.ts) uses a separate stack.
 
-## Where we are
+## Enable and test the native scenes
 
-| What you see | What it means |
-| --- | --- |
-| **Einmaliger Testcode** in **VELUX Verbindungstest** | The deployed private skill runs [development.ts](../src/development.ts). An invitation reconnects an account that already granted access. A new user has no invitation. |
-| [PR #4](https://github.com/lightxx/alexa-velux-smart-home-skill/pull/4) merged into `main` | [lambda.ts](../src/lambda.ts) is the hosted sign-in flow: credentials in, provider grant out, password discarded. It is implemented and tested, but not yet deployed. The deployed build is still the private invitation skill. |
-| A successful live device lookup | The existing authorization worked for that test. First-time linking from the Alexa app still needs a separate live test. |
+1. In VELUX ACTIVE, review **Settings → Scenarios**. Both actions affect all
+   shutters and blinds. Good night can also close roof windows. Check the
+   [VELUX settings](https://info.velux.ch/de-ch/velux-active-support) before activation.
+2. Disable and re-enable **Velux Smart Home Skill** in Alexa. Existing links
+   allow discovery only. Sign in, check the optional scene permission on the
+   device review page and confirm. Linking and discovery send no movement commands.
+3. Check discovery for the gateway, individual shutters and two scenes. If
+   necessary, ask Alexa to discover devices. The review language determines the scene names.
+4. With the devices in view and clear to move, try **“Alexa, activate Good morning”**
+   or **“Alexa, activate Good night”**. In German, use **„Alexa, aktiviere Guten Morgen“**
+   or **„Alexa, aktiviere Gute Nacht“**. Compare the result with the VELUX app.
+   To use just the greeting, assign a voice trigger to the corresponding scene
+   in an [Alexa routine](https://digprjsurvey.amazon.com/csad/help/node/GJWYQVSUF3W9V7N9).
 
-The private deployment was verified on December 17, 2026 at commit
-[`89e6b6d`](https://github.com/lightxx/alexa-velux-smart-home-skill/commit/89e6b6de8e22fd784eefccc0e72b349edddf2c60).
-**Keep the current Alexa link.** Unlinking it will not switch the skill to the hosted flow.
+The hosted Lambda logs `scenesAvailable` and the number of scenes returned during
+discovery. A scene requires one home with a timezone, one gateway, at least one
+roller shutter and a configured provider app version. A different gateway
+requires fresh consent. An accepted command means VELUX accepted the activation.
+Only a physical check can confirm the final positions.
 
-## 1. What the hosted flow already does
+## Test individual shutters with an existing link
 
-The credential page is the chosen design — the skill signs in to VELUX with the
-user's own credentials and keeps no password. Nothing here moves away from that.
-The pieces are in place:
+Ask **“Alexa, discover my devices”** or **“Alexa, suche nach Geräten”**.
+[Alexa sends a new Discover request](https://developer.amazon.com/docs/alexaplus/smarthome/discovery)
+with the current access token. Check **Devices** for each roller shutter.
+The hosted Lambda logs a `hosted.discovery` entry with
+counts of gateways, shutters and unclassified motors. Device names, IDs and
+credentials stay out of that entry.
+
+If the list stays stale, check the counts first. Zero shutters in a successful
+response warrants checking the provider's device types. If the response includes
+the shutters but the app omits them, [Amazon's testing guide](https://developer.amazon.com/docs/alexaplus/smarthome/debug-your-smart-home-addon)
+recommends disabling and re-enabling the development skill after discovery code
+changes. Relinking creates a fresh link and new endpoint IDs.
+
+## 1. Start from Alexa
+
+Sign in to the Alexa app with the Amazon developer account. Under **Skills & Games →
+Your Skills → Dev**, choose **Velux Smart Home Skill** and tap **Enable to Use**.
+In Alexa+, open **Alexa+ Store → Browse Alexa Skills and Games** first.
+[Amazon's testing guide](https://developer.amazon.com/docs/alexaplus/smarthome/debug-your-smart-home-addon)
+describes the app flow. Alexa supplies the session parameters when it opens the
+page. Opening the authorization URL directly returns an invalid request.
+
+1. Start linking, then tap **Cancel** or **Abbrechen**. Confirm that Alexa leaves the account unlinked.
+2. Restart and sign in with the real test account's VELUX credentials. No invitation or desktop helper should appear.
+3. Compare the preview with the VELUX app. Check that **Link account** or **Konto verknüpfen** appears above the device list.
+4. Confirm the link. Verify that Alexa reports success and discovers the expected gateways and roller shutters.
+5. After the provider access token expires, run discovery again. Verify renewal without a new sign-in.
+6. Unlink the staging skill. Verify that the previous skill authorization no longer grants access.
+   Record separately whether the provider authorization remains active.
+
+Record pass or fail for each step in [issue #3](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/3). Omit passwords, tokens, device names
+and full callback URLs. Individual device control is a later milestone.
+
+## 2. Staging checks on December 18, 2026
+
+The developer console showed the bilingual skill in development. Its default and
+EU endpoints use the hosted Lambda in Ireland. The deployed bundle matched the
+local build. The [stack](../scripts/hosted-stack.mjs) grants the new skill access
+through `AdditionalSkillId` and preserves the earlier `SkillId` permission.
+The deployment changed no DNS records or existing account links.
+
+- The account linking configuration matched the staging client, including HTTP
+  Basic, the `devices` scope and S256 PKCE. The three redirect addresses shown in
+  the console matched the configured allowlist.
+- Each address passed the English and German sign-in page and cancellation
+  checks. The responses preserved state and returned no authorization code.
+  The tests stopped at the redirect to Amazon.
+- The token endpoint rejected a synthetic code. A direct discovery request
+  with an invalid token returned `INVALID_AUTHORIZATION_CREDENTIAL`.
+- Staging Lambda version 9 added individual shutters. The new bundle matched
+  the deployed checksum. Both localized descriptions were updated without
+  changing the Smart Home endpoints or account linking configuration.
+- Version 10 added the two native scenes. The published and active checksums
+  matched the tested bundle. The development skill retained its endpoints
+  and both descriptions were updated. The six sign-in and cancel checks
+  passed again. A synthetic scene directive with an invalid token returned
+  `INVALID_AUTHORIZATION_CREDENTIAL` without a gateway command.
+
+The automated checks used no VELUX account. In a separate Alexa app test on
+December 18, the tester confirmed that first-time account linking succeeded.
+Version 9 returned all expected roller shutters and zero unknown motors.
+The tester confirmed the inventory. Live scene activation, renewal and
+unlinking remain unconfirmed for that account.
+
+## 3. Implementation and regression tests
 
 | Work | Where to look | How to tell it works |
 | --- | --- | --- |
 | Collect credentials, consent, cancellation and expiry | [Consent](../src/consent.ts), [HTTP routes](../src/http.ts) and [page rendering](../src/pairing-page.ts) | The setup page takes the VELUX email, password and consent checkbox. Canceling creates no link. Expired or duplicate requests cannot restore one. |
 | Exchange credentials and handle renewal | [Provider](../src/provider.ts), [ProviderTokens](../src/store.ts) and [broker](../src/broker.ts) | `signIn` returns an access token, refresh token and expiry; the password is discarded. A later request still works after renewal. |
 | Reuse encrypted storage | [AWS storage](../src/aws.ts) | A new service instance can use the saved grant. Alexa receives separate skill tokens. |
-| Reuse the device list | [Inventory](../src/inventory.ts) and [discovery](../src/discovery.ts) | The preview lists the test account's devices. Alexa discovers gateways only. [Issue #2](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/2) is complete. |
+| Reuse the device list | [Inventory](../src/inventory.ts) and [hosted endpoints](../src/shutters.ts) | The preview lists the test account's devices. Alexa discovers gateways and roller shutters. |
 
-Configuring the registered VELUX/Netatmo client is a deployment-time step: its
-issuer, token endpoint, client id, secret and scope go in the stack's secret, not
-in the repository. See the [authentication interface](authentication-interface.md)
-and [issue #1](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/1).
-
-Run `npm run verify` and `npm run test:browser` from the repository root. These
-automated checks cover regressions. Reserve the real account for step 3.
-
-## 2. Deploy it as an isolated staging stack
-
-Deploy the hosted flow as a **separate** stack, following
-[the deployment runbook](hosted-deployment.md). **Swapping the Lambda file alone
-would break the current setup** — the private API Gateway routes and Secrets
-Manager configuration belong to the invitation flow. Tracked in
-[issue #3](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/3).
-
-- [ ] Deploy `src/lambda.ts` with [`scripts/hosted-deploy.sh`](../scripts/hosted-deploy.sh)
-  into its own stack, from a session that has AWS credentials. Keep the private
-  secret and routes intact.
-- [ ] It provisions separate DynamoDB, KMS, Secrets Manager, API Gateway and Lambda
-  resources. Leave the working skill's data, keys, domain and Alexa settings untouched.
-- [ ] Do the headless test first (the raw API Gateway origin) and move DNS for the
-  hostname only when you cut over. Check that staging can be taken offline without
-  affecting the private skill.
-
-## 3. Verify the real account in the Alexa app
-
-Use the **staging skill** for every step below. Start with no existing staging link.
-
-1. Start linking, then tap **Abbrechen**. Confirm that Alexa leaves the account unlinked.
-2. Restart and sign in with the real test account's VELUX credentials. No invitation or desktop helper should appear.
-3. Compare the preview with the VELUX app. Check that **Konto verknüpfen** appears above the device list.
-4. Confirm the link. Verify that Alexa reports success and discovers the expected gateways.
-5. After the provider access token expires, run discovery again. Verify renewal without a new sign-in.
-6. Unlink the staging skill. Verify that the previous skill authorization no longer grants access.
-   Record separately whether the provider authorization remains active.
-
-Record pass or fail for each step in issue #3. Omit passwords, tokens, device names
-and full callback URLs. Individual device control is a later milestone.
+See the [deployment runbook](hosted-deployment.md) for the staging stack and
+[authentication interface](authentication-interface.md) for the provider settings.
+Run `npm run verify` and `npm run test:browser` from the repository root for
+automated regression checks.

@@ -33,7 +33,7 @@ export async function gateways(link: string, access: string, transport: typeof f
 }
 
 export async function discover(directive: Directive, broker: Broker, read = gateways) {
-  const result = await discoverGateways(directive, broker, read);
+  const result = await discoverGateways(directive, broker, (link, access) => read(link, access));
   const payload = result.event.payload;
   if ("endpoints" in payload) console.info("dev.discovery.success", payload.endpoints.length);
   else console.info("dev.discovery.failed", payload.type === "INVALID_AUTHORIZATION_CREDENTIAL" ? "grant" : "service");

@@ -5,7 +5,9 @@ import type { AlexaConfig } from "./http.js";
 import { SignInRejected } from "./provider.js";
 import { retryPage, reviewPage, signInPage, signInUnavailablePage } from "./pairing-page.js";
 import { equal, hash, random, row, type Flow, type ProviderTokens, type Row } from "./store.js";
-import { readDirectory, type DeviceDirectory } from "./velux-directory.js";
+import type { DeviceDirectory } from "./velux-directory.js";
+import { projectInventory } from "./inventory.js";
+import { sceneTarget } from "./scenes.js";
 
 // Exchanges the VELUX username and password for a provider grant.
 export type SignIn = (username: string, password: string) => Promise<ProviderTokens>;
@@ -14,6 +16,7 @@ const html = (body: string) => new Response(body, { headers: { "content-type": "
 const opaque = /^[\w-]{43}$/;
 // Count completed rejections only. A duplicate cannot spend the last attempt.
 const MAX_ATTEMPTS = 5;
+const SCENE_NOTICE = "velux-scenes-v1";
 type ReturnFlow = Omit<Flow, "verifier">;
 
 async function submission(request: Request, url: URL, origin: string, limit = 256) {
@@ -36,7 +39,7 @@ function browserSession(request: Request, params: URLSearchParams) {
 
 export class HostedConsent {
   constructor(private config: AlexaConfig, private broker: Broker, private directory: DeviceDirectory,
-              private signIn: SignIn) {}
+              private signIn: SignIn, private scenesEnabled = false) {}
 
   landing(language: Language, state: string, cancel: string) {
     return signInPage(language, this.config.brand, state, cancel);
@@ -120,9 +123,10 @@ export class HostedConsent {
     const params = preview ? url.searchParams : await submission(request, url, this.config.origin);
     const { key, browser, id } = browserSession(request, params);
     const action = params.get("action");
+    const optIn = params.get("scenes") === SCENE_NOTICE;
     if (preview ? params.size !== 1 : !(
       (action === "cancel" && params.size === 2) ||
-      (action === "confirm" && params.size === 3 && opaque.test(params.get("proof") ?? ""))
+      (action === "confirm" && params.size === (optIn ? 4 : 3) && opaque.test(params.get("proof") ?? ""))
     )) throw new BadRequest();
     const before = await this.broker.read("consent", id);
     const { flow, sealed, notice, proofHash } = before.data;
@@ -138,19 +142,26 @@ export class HostedConsent {
     const tokens: ProviderTokens = JSON.parse(await this.broker.vault.open("consent", id, sealed));
     if (before.expiresAt <= this.broker.now()) throw new InvalidGrant();
     if (action === "confirm") {
-      const code = await this.broker.issueCode(target.redirect, target.challenge, tokens, before);
+      if (optIn && (!this.scenesEnabled || !before.data.sceneTarget)) throw new BadRequest();
+      const code = await this.broker.issueCode(target.redirect, target.challenge,
+        { ...tokens, language, ...(optIn && { sceneTarget: before.data.sceneTarget }) }, before);
       return returnToAlexa(destination(target.redirect, target.state, "code", code), 303);
     }
 
     // Only the most recent successful preview may be confirmed. Store no device names.
-    const result = await readDirectory(this.directory, tokens.access).catch(() => undefined);
+    const result = await this.directory(tokens.access).then(entries => ({
+      ...projectInventory(entries), target: this.scenesEnabled ? sceneTarget(entries) : undefined,
+    })).catch(() => undefined);
     const proof = result?.gatewayIds.length ? random() : undefined;
     const after = row("consent", id, before.expiresAt, {
       flow, sealed, notice, ...(proof && { proofHash: hash(proof) }),
+      ...(result?.target && { sceneTarget: result.target.fingerprint }),
     });
     if (before.expiresAt <= this.broker.now() || !await this.broker.store.commit({ before, after }))
       throw new InvalidGrant();
     if (!result || !proof) return html(retryPage(language, this.config.brand, key, result ? "empty" : "unavailable"));
-    return html(reviewPage(language, key, result.devices, { brand: this.config.brand, proof }));
+    return html(reviewPage(language, key, result.devices, {
+      brand: this.config.brand, proof, scenes: result.target && SCENE_NOTICE,
+    }));
   }
 }

@@ -12,7 +12,9 @@ export type Device = {
 };
 
 export type DirectoryEntry = Omit<Device, "kind"> & (
-  { kind: "Gateway"; gatewayId: string } | { kind: Exclude<Device["kind"], "Gateway"> }
+  { kind: "Gateway"; gatewayId: string; homeId?: string; timezone?: string } |
+  { kind: "Rollladen"; shutterId: string } |
+  { kind: Exclude<Device["kind"], "Gateway" | "Rollladen"> }
 );
 
 function kind(module: Module): Device["kind"] {
@@ -87,7 +89,11 @@ export function parseHomesData(payload: unknown): DirectoryEntry[] {
         rooms.find(r => r.module_ids?.includes(m.id));
       const display = { name: label(m.name, m.id), home: homeName, room: label(room?.name, room?.id) };
       const type = kind(m);
-      entries.push(type === "Gateway" ? { ...display, kind: type, gatewayId: m.id } : { ...display, kind: type });
+      if (type === "Gateway") entries.push({ ...display, kind: type, gatewayId: m.id,
+        ...(homes.length === 1 && typeof home.id === "string" && { homeId: home.id }),
+        ...(typeof home.timezone === "string" && { timezone: home.timezone }) });
+      else if (type === "Rollladen") entries.push({ ...display, kind: type, shutterId: m.id });
+      else entries.push({ ...display, kind: type });
     }
   }
   return entries;
@@ -96,17 +102,20 @@ export function parseHomesData(payload: unknown): DirectoryEntry[] {
 // Keep raw IDs separate from the display model. Never send provider objects to the browser.
 export function projectInventory(entries: readonly DirectoryEntry[]) {
   const ids = new Set<string>();
+  const gatewayIds: string[] = [];
   for (const entry of entries) {
-    if (entry.kind === "Gateway") {
-      const id = entry.gatewayId;
-      if (typeof id !== "string" || !id.trim() || ids.has(id)) throw new Error("Invalid gateway");
-      ids.add(id);
-    }
+    if (entry.kind !== "Gateway" && entry.kind !== "Rollladen") continue;
+    const id = entry.kind === "Gateway" ? entry.gatewayId : entry.shutterId;
+    if (typeof id !== "string" || !id.trim() || ids.has(id))
+      throw new Error(entry.kind === "Gateway" ? "Invalid gateway" : "Invalid shutter");
+    ids.add(id);
+    if (entry.kind === "Gateway") gatewayIds.push(id);
   }
+  for (const entry of entries) if (entry.kind === "Gateway" && entry.homeId) ids.add(entry.homeId);
   const display = (value: string) => ids.has(value.trim()) ? "" : label(value);
   const devices: Device[] = entries.map(({ name, kind, room, home }) =>
     ({ name: display(name), kind, room: display(room), home: typeof home === "number" ? home : display(home) }));
-  return { devices, gatewayIds: [...ids] };
+  return { devices, gatewayIds };
 }
 
 export async function inventory(access: string, transport: typeof fetch = fetch) {

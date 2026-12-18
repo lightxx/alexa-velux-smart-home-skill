@@ -3,6 +3,8 @@ import { after, test } from "node:test";
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { DEVICE_NOTICE } from "../src/forms.js";
 import { handler, hostedService } from "../src/lambda.js";
+import { gatewayEndpoints } from "../src/discovery.js";
+import { createSceneSender, type SceneSender } from "../src/scenes.js";
 import { hash, random } from "../src/store.js";
 import { createVeluxDirectory } from "../src/velux-directory.js";
 import { account, basic, config, fixture, origin, redirect, testStore } from "./fixture.js";
@@ -20,7 +22,7 @@ const directive = (token: string) => ({
   payload: { scope: { type: "BearerToken", token } },
 });
 
-async function openForm() {
+async function openForm(sendScene?: SceneSender) {
   const { broker, provider, params, stats } = fixture(store);
   const verifier = random();
   params.set("code_challenge", hash(verifier));
@@ -32,9 +34,10 @@ async function openForm() {
     assert.equal(authorization, "Bearer " + stats.access);
     reads.push(stats.access);
     const modules = await read();
-    return Response.json({ body: { homes: [{ modules, rooms: [{ id: "room-id", name: "Süd & West" }] }] } });
+    return Response.json({ body: { homes: [{ id: "private-home", timezone: "Europe/Vienna",
+      modules, rooms: [{ id: "room-id", name: "Süd & West" }] }] } });
   });
-  const routes = hostedService(config, broker, provider, directory);
+  const routes = hostedService(config, broker, provider, directory, sendScene);
 
   async function send(path: string, cookie = "", body?: URLSearchParams, headers: Record<string, string> = {}) {
     const url = new URL(path, origin);
@@ -71,8 +74,8 @@ async function openForm() {
     setRead: (next: typeof read) => { read = next; } };
 }
 
-async function pending() {
-  const app = await openForm();
+async function pending(sendScene?: SceneSender) {
+  const app = await openForm(sendScene);
   const reply = await app.signIn();
   assert.equal(reply.status, 303);
   assert.match(reply.location, /^\/oauth\/consent\?state=[\w-]{43}$/);
@@ -104,7 +107,7 @@ test("unconfigured Lambda stops before sign-in and returns a generic discovery e
   assert(!page.cookies && !page.headers?.location);
 });
 
-test("hosted login holds an encrypted grant until review, then discovers only opaque gateways", async () => {
+test("hosted login holds an encrypted grant until review and excludes roof windows from discovery", async () => {
   const app = await pending();
   assert.equal(app.stats.login, 1);
   assert.equal((await app.callback()).status, 400);
@@ -165,6 +168,66 @@ test("hosted login holds an encrypted grant until review, then discovers only op
   assert.equal(app.reads.length, 3);
 });
 
+test("an existing link discovers new shutters on the next request without relinking", async t => {
+  const { broker, provider, stats } = fixture(store);
+  const verifier = random();
+  // Match a link created before the setup language was included in the sealed grant.
+  const code = await broker.issueCode(redirect, hash(verifier), {
+    access: stats.access, refresh: stats.refreshValue, expires: stats.time + 10800,
+  });
+  const grant = await broker.redeem(code, redirect, verifier);
+  const original = await broker.withAccess(grant.access_token, async link => gatewayEndpoints(link, [gateway.id]));
+  const modules: (typeof gateway | typeof window)[] = [
+    gateway, window, { ...window, id: "private-blind", velux_type: "blind" },
+  ];
+  const directory = createVeluxDirectory(async (url, init) => {
+    assert.equal(url, "https://api.netatmo.com/api/homesdata");
+    assert.equal(init?.method, "POST");
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer " + stats.access);
+    return Response.json({ body: { homes: [{ modules }] } });
+  });
+  const routes = hostedService(config, broker, provider, directory);
+  const logs = t.mock.method(console, "info", () => {});
+  const request = directive(grant.access_token);
+  assert.deepEqual((await routes.discover(request)).event.payload, { endpoints: original });
+  modules.push({ ...window, id: "private-a", name: "West", velux_type: "shutter" },
+    { ...window, id: "private-b", name: "", velux_type: "shutter" });
+  const { event } = await routes.discover(request);
+  assert.equal(event.header.name, "Discover.Response");
+  assert("endpoints" in event.payload);
+  const [hub, ...shutters] = event.payload.endpoints;
+  assert.deepEqual(hub, original[0]);
+  assert.deepEqual(shutters.map(e => e.friendlyName).sort(), ["Roller shutter", "West"]);
+  for (const shutter of shutters) {
+    assert.deepEqual(shutter.displayCategories, ["EXTERIOR_BLIND"]);
+    assert.deepEqual(shutter.capabilities.map(c => c.interface), ["Alexa"]);
+  }
+  assert.doesNotMatch(JSON.stringify(event), /private-|vendor-|Fenster/);
+  assert.deepEqual(logs.mock.calls.at(-1)?.arguments,
+    ["hosted.discovery", JSON.stringify({ gateways: 1, shutters: 2, unknownMotors: 0 })]);
+  assert.deepEqual((await routes.discover(request)).event.payload, event.payload);
+  assert.equal(stats.login, 0);
+  assert.equal(stats.refresh, 0);
+});
+
+test("unnamed shutters keep the hosted confirmation language across refresh", async () => {
+  const app = await pending();
+  app.setRead(async () => [gateway, { ...window, velux_type: "shutter", name: "" }]);
+  const { page, confirm } = await app.review();
+  assert.match(page.body, /einzelnen Rollläden/);
+  const result = await app.post(confirm);
+  const tokens = JSON.parse((await app.redeem(new URL(result.location).searchParams.get("code")!)).body);
+  const initial = await app.routes.discover(directive(tokens.access_token));
+  assert("endpoints" in initial.event.payload);
+  assert.equal(initial.event.payload.endpoints[1]?.friendlyName, "Rollladen");
+  app.stats.time += 10800;
+  const renewed = await app.token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
+  const request = directive(JSON.parse(renewed.body).access_token);
+  for (let i = 0; i < 2; i++)
+    assert.deepEqual((await app.routes.discover(request)).event.payload, initial.event.payload);
+  assert.equal(app.stats.refresh, 1);
+});
+
 test("the setup page enforces a current acknowledgment and credentials before sign-in", async () => {
   const app = await openForm();
   const { key, cookie, landing, signIn, send } = app;
@@ -178,7 +241,7 @@ test("the setup page enforces a current acknowledgment and credentials before si
   const creds = { email: account.email, password: account.password, notice: DEVICE_NOTICE };
   const invalid: Record<string, string>[] = [{}, { notice: DEVICE_NOTICE },
     { email: account.email, password: account.password }, { email: account.email, notice: DEVICE_NOTICE },
-    { password: account.password, notice: DEVICE_NOTICE }, { ...creds, notice: "device-list-v1" },
+    { password: account.password, notice: DEVICE_NOTICE }, { ...creds, notice: "device-list-v2" },
     { ...creds, email: "has space" }, { ...creds, redirect_uri: redirect }];
   for (const values of invalid) assert.equal((await signIn(values)).status, 400);
   for (const browser of ["", "__Host-link=" + random()]) assert.equal((await signIn(creds, browser)).status, 400);
@@ -452,4 +515,103 @@ test("cancellation during an in-flight lookup cannot restore the pending grant",
   assert.equal(late.status, 400);
   assert.doesNotMatch(late.body, /Bridge|Konto verknüpfen/);
   assert.equal(await app.record(), undefined);
+});
+
+const activation = (token: string, endpointId: string) => ({
+  header: { namespace: "Alexa.SceneController", name: "Activate", payloadVersion: "3",
+    correlationToken: "a-correlation-token", messageId: random() },
+  endpoint: { endpointId, scope: { type: "BearerToken", token } }, payload: {},
+});
+const shutters = Array.from({ length: 11 }, (_, i) =>
+  ({ ...window, id: "private-shutter-" + i, velux_type: "shutter", name: "Rollo " + (i + 1) }));
+
+test("consenting to native scenes adds two endpoints for 11 shutters and sends one gateway command per action", async t => {
+  const calls: RequestInit[] = [];
+  const send = createSceneSender("791304000", async (url, init) => {
+    assert.equal(url, "https://app.velux-active.com/syncapi/v1/setstate");
+    calls.push(init!);
+    return Response.json({ status: "ok", body: { errors: [] } });
+  });
+  const app = await pending(send);
+  app.setRead(async () => [gateway, ...shutters]);
+  const { page, confirm } = await app.review();
+  assert.match(page.body, /Guten Morgen.+Gute Nacht.+Fenster/);
+  assert.doesNotMatch(page.body, /private-| checked/);
+  const scenes = /name="scenes" value="([^"]+)"/.exec(page.body)![1]!;
+  assert.equal((await app.post({ ...confirm, scenes: "yes" })).status, 400);
+  const ok = await app.post({ ...confirm, scenes });
+  assert.equal(ok.status, 303);
+  const tokens = JSON.parse((await app.redeem(new URL(ok.location).searchParams.get("code")!)).body);
+  const logs = t.mock.method(console, "info", () => {});
+  const discovery = await app.routes.discover(directive(tokens.access_token));
+  assert("endpoints" in discovery.event.payload);
+  const entries = discovery.event.payload.endpoints;
+  assert.equal(entries.length, 14);
+  assert.equal(entries.filter(e => e.displayCategories.includes("EXTERIOR_BLIND")).length, 11);
+  const actions = entries.filter(e => e.displayCategories.includes("SCENE_TRIGGER"));
+  assert.deepEqual(actions.map(action => action.friendlyName), ["Guten Morgen", "Gute Nacht"]);
+  assert.deepEqual(actions[0]!.capabilities, [
+    { type: "AlexaInterface", interface: "Alexa.SceneController", version: "3", supportsDeactivation: false },
+    { type: "AlexaInterface", interface: "Alexa", version: "3" },
+  ]);
+  assert.doesNotMatch(JSON.stringify(discovery), /private-|wake_up|bedtime|vendor-|Europe/);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(JSON.parse(logs.mock.calls.at(-1)!.arguments[1]),
+    { gateways: 1, shutters: 11, scenes: 2, scenesAvailable: true, unknownMotors: 0 });
+
+  app.stats.time += 10800;
+  const renewed = await app.token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
+  const fresh = JSON.parse(renewed.body).access_token;
+  for (const [i, action] of actions.entries()) {
+    const request = activation(fresh, action.endpointId);
+    const reply = await app.routes.activate(request);
+    assert.equal(reply.event.header.name, "ActivationStarted");
+    assert.equal(reply.event.header.namespace, request.header.namespace);
+    assert.equal(reply.event.header.correlationToken, request.header.correlationToken);
+    assert.deepEqual(reply.event.endpoint, { endpointId: action.endpointId });
+    assert("timestamp" in reply.event.payload && Date.parse(reply.event.payload.timestamp));
+    assert.deepEqual(reply.event.payload.cause, { type: "VOICE_INTERACTION" });
+    assert.doesNotMatch(JSON.stringify(reply), /private-|BearerToken|vendor-|wake_up|bedtime/);
+    const repeat = await app.routes.activate(request);
+    assert.deepEqual(repeat.event.payload, reply.event.payload);
+    assert.equal(calls.length, i + 1);
+    const call = calls[i]!;
+    assert.equal(call.redirect, "error");
+    assert.equal(call.method, "POST");
+    assert(call.signal instanceof AbortSignal);
+    assert.equal(new Headers(call.headers).get("authorization"), "Bearer " + app.stats.access);
+    assert.deepEqual(JSON.parse(String(call.body)), {
+      app_type: "app_velux", app_version: "791304000", home: { id: "private-home",
+        timezone: "Europe/Vienna", modules: [{ id: gateway.id, scenario: i ? "bedtime" : "wake_up" }] },
+    });
+  }
+  assert.equal(app.stats.refresh, 1);
+  assert.deepEqual((await app.routes.discover(directive(fresh))).event.payload, discovery.event.payload);
+  app.setRead(async () => [{ ...gateway, id: "replacement" }, ...shutters]);
+  const stale = activation(fresh, actions[0]!.endpointId);
+  assert.equal((await app.routes.activate(stale)).event.header.name, "ErrorResponse");
+  const after = await app.routes.discover(directive(fresh));
+  assert("endpoints" in after.event.payload && after.event.payload.endpoints.length === 12);
+  await app.token({ token: tokens.refresh_token }, "/oauth/revoke");
+  app.setRead(async () => [gateway, ...shutters]);
+  assert.equal((await app.routes.activate(stale)).event.header.name, "ErrorResponse");
+  assert.doesNotMatch(JSON.stringify(logs.mock.calls.map(c => c.arguments)), /private-|BearerToken|vendor-|wake_up|bedtime/);
+  assert.equal(calls.length, 2);
+});
+
+test("preview must offer native scenes and consent is optional even for an eligible account", async () => {
+  let sends = 0;
+  const app = await pending(async () => { sends++; });
+  const original = await app.review();
+  assert.doesNotMatch(original.page.body, /name="scenes"/);
+  assert.equal((await app.post({ ...original.confirm, scenes: "velux-scenes-v1" })).status, 400);
+  app.setRead(async () => [gateway, ...shutters]);
+  const { confirm, page } = await app.review();
+  assert.match(page.body, /name="scenes"/);
+  const ok = await app.post(confirm);
+  const tokens = JSON.parse((await app.redeem(new URL(ok.location).searchParams.get("code")!)).body);
+  const discovery = await app.routes.discover(directive(tokens.access_token));
+  assert("endpoints" in discovery.event.payload && discovery.event.payload.endpoints.length === 12);
+  assert.equal((await app.routes.activate(activation(tokens.access_token, "scene-fake"))).event.header.name, "ErrorResponse");
+  assert.equal(sends, 0);
 });

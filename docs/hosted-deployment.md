@@ -28,7 +28,8 @@ specified in [`authentication-interface.md`](authentication-interface.md).
 
 | Input | What it is |
 | --- | --- |
-| `SKILL_ID` | The Alexa Smart Home skill id, `amzn1.ask.skill.xxxxxxxx-…`. Authorizes Alexa to invoke the Lambda for discovery. |
+| `SKILL_ID` | The Alexa Smart Home skill id, `amzn1.ask.skill.xxxxxxxx-…`. Authorizes Alexa to invoke the Lambda for discovery and opt-in scenes. |
+| `ADDITIONAL_SKILL_ID` | Optional second skill ID for testing against the same hosted stack. Each ID gets a separate Lambda permission. Omit on updates to preserve the value, or set it to an empty string to remove the second permission. |
 | `REGION` | AWS region for the stack (e.g. `eu-west-1`). Omit to use the CLI's default. |
 | `DOMAIN` + `CERTIFICATE_ARN` | Optional custom hostname (e.g. `velux.t-h.cc`) and its **regional** ACM cert ARN. Omit for a headless first test. |
 | `config.json` | The `{ alexa, provider }` secret (see [below](#2-store-the-configuration-secret)). Includes your VELUX/Netatmo client id/secret and scope, and an Alexa OAuth client id/secret you choose. |
@@ -117,7 +118,11 @@ output from step 1.
 - `provider.userPrefix` / `provider.appVersion` are optional extra form fields for
   the Netatmo token endpoint. VELUX ACTIVE accounts sign in with
   `user_prefix=velux` and an `app_version`; omit both for a provider that doesn't
-  need them.
+  need them. The hosted scene handler also uses `provider.appVersion` in
+  gateway requests. Without it, the review page offers discovery only.
+  A user must explicitly opt in before Alexa can activate either scene.
+  Follow the [scene test steps](account-linking-next-steps.md#enable-and-test-the-native-scenes)
+  after updating the hosted Lambda and the two development skill descriptions.
 
 Store it:
 
@@ -134,16 +139,21 @@ a change. Then `curl -i <origin>/oauth/authorize` should return 400
 
 ## 3. Configure the Alexa skill
 
+The [base manifest](../skill-package/skill.json) defines the Smart Home v3 model
+and English (UK) and German (DE) listings. Use it for creation. For updates,
+keep the environment's Lambda endpoints in the manifest sent to Amazon.
+
 In the Alexa developer console for this skill:
 
 - **Account linking** — Authorization Code Grant:
   - Authorization URI: `<origin>/oauth/authorize`
   - Access Token URI: `<origin>/oauth/token`
   - Client ID / Secret: the `alexa.clientId` / `alexa.clientSecret` from `config.json`
+  - Client authentication: HTTP Basic. Enable PKCE with S256 and require linking on enablement.
   - Scope: `devices`
   - Confirm the shown Alexa Redirect URLs match `alexa.redirects` exactly.
-- **Smart Home** — set the default endpoint to the `FunctionArn` output (the
-  stack already grants this skill id permission to invoke the function).
+- **Smart Home** — set both the default and EU endpoints to the Ireland
+  `FunctionArn` output for [these two locales](https://developer.amazon.com/docs/alexaplus/smarthome/develop-smart-home-addons-in-multiple-languages).
 
 ## 4. Custom domain / DNS (if using `DOMAIN`)
 

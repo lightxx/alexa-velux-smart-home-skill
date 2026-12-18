@@ -27,6 +27,10 @@ region_arg=()
 if [ -n "${REGION:-}" ]; then region_arg=(--region "$REGION"); fi
 
 params=("SkillId=$SKILL_ID")
+# Omit to keep the current value on updates. Set to empty to remove the extra permission.
+if [ "${ADDITIONAL_SKILL_ID+x}" = x ]; then
+  params+=("AdditionalSkillId=$ADDITIONAL_SKILL_ID")
+fi
 if [ -n "${DOMAIN:-}" ]; then
   : "${CERTIFICATE_ARN:?Set CERTIFICATE_ARN when DOMAIN is set}"
   params+=("Hostname=$DOMAIN" "CertificateArn=$CERTIFICATE_ARN")

@@ -1,13 +1,47 @@
 # Alexa Smart Home skill for VELUX ACTIVE
 
-This TypeScript skill links a VELUX ACTIVE account to Alexa and supports **read-only gateway
-discovery**. The setup page can show windows, shutters, blinds, and sensors. Alexa receives
-only gateways as hubs. Individual device status and voice control are still pending.
+This TypeScript skill links VELUX ACTIVE to Alexa. Staging discovers gateways
+and individual roller shutters. **Good morning** and **Good night** are optional
+native VELUX scenes. Individual position reporting and control are still pending.
 
-The deployed [private development skill](src/development.ts) shows **Einmaliger Testcode**
-on its German setup page. This single-use invitation can reconnect an already authorized
-account. A live test verified device retrieval for that account. Unlinking the private
-skill won't switch it to the hosted sign-in flow.
+For first-time linking, use **Velux Smart Home Skill** under **Your Skills → Dev**
+in the Alexa app. The [development manifest](skill-package/skill.json) uses the same
+display name in UK English and German. The [staging test](docs/account-linking-next-steps.md)
+opens the hosted staging sign-in page. An **Einmaliger Testcode** prompt
+belongs to the separate [invitation flow](src/development.ts).
+
+## Shutter discovery
+
+The [hosted discovery handler](src/shutters.ts) maps each `NXO` module explicitly identified
+as `shutter` to an [exterior blind](https://developer.amazon.com/docs/alexaplus/device-apis/alexa-discovery).
+It keeps the device name when possible, disambiguates duplicates with room names
+and numbers, and derives an opaque ID from the account link and module ID.
+The optional live check below compares those IDs across renewal and prints counts.
+Unnamed shutters use the language of the hosted confirmation page. Existing
+links without a stored language use English for these fallback labels.
+The separate invitation skill continues to discover gateways only.
+
+## Native VELUX scenes
+
+The [scene handler](src/scenes.ts) exposes two activation-only
+[Alexa scenes](https://developer.amazon.com/docs/alexaplus/device-apis/alexa-scenecontroller).
+Each activation sends one command to the gateway. No Alexa group is needed.
+
+| English | German | Gateway scenario | Effect |
+| --- | --- | --- | --- |
+| Good morning | Guten Morgen | `wake_up` | Raise all shutters and blinds |
+| Good night | Gute Nacht | `bedtime` | Lower all shutters and blinds and optionally close windows |
+
+The gateway follows its current [VELUX scenario settings](https://info.velux.ch/de-ch/velux-active-support).
+Review them before testing, especially the window option. **Existing links stay
+read-only.** To enable scenes, relink once and check the optional box on the
+device review page. See the [staging steps](docs/account-linking-next-steps.md).
+
+On December 18, 2026, offline inspection of the [verified Android release](#check-the-velux-active-android-release)
+3.4.2.0 (791304200) traced the two dashboard actions through `ApplyScenarioAction`
+to the gateway's `scenario` field. The request uses the
+[community client's sync request format](https://github.com/Niek/ha-velux-active/blob/5c91f6db0b5097104e4b436f27f4f3ae320d0309/custom_components/velux_active/signing.py#L53-L71).
+The mapping is based on static inspection. Live gateway acceptance remains to be tested.
 
 ## Website languages and themes
 
@@ -28,8 +62,8 @@ CSS in each Lambda bundle, so the browser needs no scripts or extra asset reques
 ## How first-time account linking works
 
 The [standard Lambda](src/lambda.ts) implements first-time sign-in on **the skill's own setup
-page**. It runs in a separate staging environment. End-to-end verification in the Alexa app
-is still pending.
+page**. On December 18, 2026, the tester confirmed successful first-time linking
+in the Alexa app on staging. Discovery and renewal are separate checks.
 
 1. **Consent.** Alexa opens the localized setup page at `GET /oauth/authorize`. The user allows
    the device lookup and submits their VELUX email and password with **Sign in** or **Anmelden**.
@@ -59,13 +93,19 @@ KMS-encrypted grants in DynamoDB.
 ## What has been verified
 
 **Automated tests** simulate Alexa and the provider. The [hosted flow tests](test/hosted.test.ts)
-cover duplicate submissions, outages, consent, preview, cancellation, and gateway discovery.
+cover duplicate submissions, outages, consent, preview, cancellation, and rediscovery
+of gateways and shutters with an existing link.
 The [broker tests](test/auth.test.ts) check that concurrent requests share a refresh and
 that a fresh broker can read rotated tokens from encrypted storage.
 
-**Hosted staging on December 18, 2026.** Five [sign-in page and cancellation checks](https://github.com/lightxx/alexa-velux-smart-home-skill/pull/8)
-passed. They covered English, German, language preferences, and the English fallback.
-The checks used no VELUX credentials and stopped before reaching Amazon.
+**Hosted staging on December 18, 2026.** The tester confirmed all expected shutters
+on version 9. Version 10 adds opt-in scenes. The deployed bundle matched the
+local build and an invalid scene token was rejected. The
+[scene tests](test/scenes.test.ts) and [linking tests](test/hosted.test.ts)
+use a simulated provider. No live scene ran during deployment.
+All three Alexa callback addresses passed the sign-in page and cancellation
+checks in both English and German. The checks used no VELUX credentials and
+stopped at the redirect to Amazon.
 
 **Local live check on December 17, 2026.** A test account signed in through the community
 Python client on macOS. The provider issued a bearer token valid for 10,800 seconds. Two
@@ -81,11 +121,11 @@ The [deployment guide](docs/hosted-deployment.md) explains how to use
 stack. It has its own API Gateway routes, Lambda function, DynamoDB table, and KMS key.
 The stack creates an empty Secrets Manager secret for the Alexa and provider client settings.
 For VELUX ACTIVE on Netatmo, `provider.userPrefix` applies to sign-in and
-`provider.appVersion` applies to both sign-in and token renewal. The private invitation
+`provider.appVersion` applies to sign-in, token renewal and native scenes. The private invitation
 skill keeps its own configuration.
 
 The [staging checklist](docs/account-linking-next-steps.md) covers cancellation, first-time
-linking, gateway discovery before and after token renewal, and unlinking in the Alexa app.
+linking, device discovery before and after token renewal, and unlinking in the Alexa app.
 
 ## Run the tests
 
