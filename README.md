@@ -105,3 +105,29 @@ Run the live sign-in, discovery, refresh, and local unlink check separately.
 ```sh
 npm run test:live
 ```
+
+### Check the VELUX ACTIVE Android release
+
+With the Python environment above, `curl`, and a JDK (21 or newer), run
+the [release check](tools/check_velux_apk.py) from the project root.
+
+```sh
+.venv/bin/python -I tools/check_velux_apk.py
+```
+
+The script downloads APKPure's latest VELUX ACTIVE bundle and a checksum-pinned copy
+of Google's `apksig` into a temporary directory. The [verifier](tools/VerifyVeluxApk.java)
+checks the base APK's package, Netatmo signature and Google Play source stamp before
+the comparison. A mirror can lag Google Play. The JSON report includes the signed
+version and the base APK's SHA-256. The script removes the downloads on exit and
+never installs the app, signs in or contacts the OAuth endpoints.
+
+- `client_id` shows the installed community client's public ID when it matches, or
+  `null` otherwise. `client_secret_matches` is a boolean. The secret stays out of the report.
+- `oauth_urls` lists complete matches for the authorize, token and revoke endpoints
+  on `api.netatmo.com` and `app.velux-active.com`. Separate origins and paths appear
+  under `standalone_origins` and `standalone_paths`. The script never guesses which go together.
+- Exit code `0` means both client values matched, `1` means at least one was absent,
+  and `2` means the check failed. Only literal strings in the base APK's DEX files
+  are checked. A missing match can reflect a change in how the app stores a value.
+  A match alone cannot establish what the running app sends.
