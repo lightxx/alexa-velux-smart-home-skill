@@ -8,6 +8,7 @@ import { Broker } from "./broker.js";
 import { HostedConsent } from "./consent.js";
 import { discover, discoveryError, type Directive } from "./discovery.js";
 import { hostedEndpoints } from "./shutters.js";
+import { endpointSeeds } from "./endpoint-identity.js";
 import { activate, createSceneSender, sceneEndpoints, sceneError, sceneTarget, type SceneSender } from "./scenes.js";
 import type { AlexaConfig, LinkProvider } from "./http.js";
 import { service, required } from "./service.js";
@@ -24,11 +25,16 @@ export function hostedService(config: { alexa: AlexaConfig }, broker: Broker, pr
     activate: (directive: Directive) => activate(directive, broker, directory, sendScene),
     discover: (directive: Directive) => discover(directive, broker, async (link, access, language, approved) => {
       const entries = await directory(access);
+      const seeds = await endpointSeeds(broker.store, link, entries);
       const target = sendScene && sceneTarget(entries);
-      const scenes = target && target.fingerprint === approved ? sceneEndpoints(link, target, language) : [];
-      const endpoints = hostedEndpoints(link, entries, language, scenes.map(scene => scene.friendlyName));
-      const gateways = entries.filter(entry => entry.kind === "Gateway").length;
-      console.info("hosted.discovery", JSON.stringify({ gateways, shutters: endpoints.length - gateways,
+      const seed = target && seeds.get(target.identity);
+      const scenes = target && seed && target.fingerprint === approved ? sceneEndpoints(seed, target, language) : [];
+      const endpoints = hostedEndpoints(seeds, entries, language, scenes.map(scene => scene.friendlyName));
+      console.info("hosted.discovery", JSON.stringify({
+        gateways: endpoints.filter(endpoint => endpoint.displayCategories.includes("HUB")).length,
+        shutters: endpoints.filter(endpoint => endpoint.displayCategories.includes("EXTERIOR_BLIND")).length,
+        inventoryGateways: entries.filter(entry => entry.kind === "Gateway").length,
+        homesReusingIds: [...seeds.values()].filter(value => value !== link).length,
         ...(sendScene && { scenes: scenes.length, scenesAvailable: !!target }),
         unknownMotors: entries.filter(entry => entry.kind === "Antrieb").length }));
       return [...endpoints, ...scenes];

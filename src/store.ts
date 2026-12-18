@@ -28,6 +28,8 @@ interface Records {
   code: { redirect: string; challenge: string; link: string; sealed: string; prior?: PriorLink };
   link: { sealed: string; refreshingUntil?: number };
   activation: { acceptedAt?: string };
+  // A persistent naming seed, separate from revocable Alexa grants.
+  identity: { seed: string };
   access: { link: string };
   refresh: { link: string };
 }
@@ -35,10 +37,10 @@ export type Kind = keyof Records;
 export type Row<K extends Kind = Kind> = {
   pk: string;
   version: string;
-  expiresAt: number;
+  expiresAt: K extends "identity" ? null : number;
   data: Records[K];
 };
-export function row<K extends Kind>(kind: K, id: string, expiresAt: number, data: Records[K]): Row<K> {
+export function row<K extends Kind>(kind: K, id: string, expiresAt: Row<K>["expiresAt"], data: Records[K]): Row<K> {
   return { pk: kind + "#" + id, expiresAt, version: random(), data };
 }
 

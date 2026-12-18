@@ -50,10 +50,9 @@
     "one": "Alexa erkennt in diesem Test nur das Gateway. Die Gerätesteuerung ist noch deaktiviert.",
     "other": "Alexa erkennt in diesem Test nur die Gateways. Die Gerätesteuerung ist noch deaktiviert."
   },
-  "hostedScope": "Alexa erkennt deine Gateways und die einzelnen Rollläden. Bei gleichen Namen kann der Raum zur Unterscheidung im Namen erscheinen. Die Gerätesteuerung ist deaktiviert.",
-  "sceneScope": "Alexa erkennt dein Gateway und die einzelnen Rollläden.",
-  "sceneConsent": "Alexa darf mit „VELUX Morgen“ alle Rollläden und Rollos öffnen und mit „VELUX Nacht“ schließen. Je nach Einstellung schließt „VELUX Nacht“ auch Fenster.",
-  "scenes": { "wake_up": "VELUX Morgen", "bedtime": "VELUX Nacht" },
+  "hostedScope": "Alexa erkennt die einzelnen Rollläden. Das Gateway bleibt im Hintergrund. Bei gleichen Namen kann der Raum zur Unterscheidung im Namen erscheinen. Die Gerätesteuerung ist deaktiviert.",
+  "sceneScope": "Alexa erkennt die einzelnen Rollläden. Das Gateway bleibt im Hintergrund.",
+  "sceneConsent": "Alexa darf mit „{{wake_up}}“ alle Rollläden und Rollos öffnen und mit „{{bedtime}}“ schließen. Je nach Einstellung schließt „{{bedtime}}“ auch Fenster.",
   "listTitle": "Deine VELUX Geräte",
   "link": "Konto verknüpfen",
   "cancel": "Abbrechen",

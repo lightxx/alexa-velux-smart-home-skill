@@ -4,13 +4,13 @@
       "locales": {
         "en-GB": {
           "name": "Velux Smart Home Skill",
-          "summary": "Link your VELUX ACTIVE account to let Alexa discover your gateways and roller shutters.",
-          "description": "This independent skill requires a VELUX ACTIVE account and a gateway. Alexa discovers individual roller shutters. When linking a single home with one gateway, you can also allow Alexa to run the scenes “VELUX Morning” and “VELUX Night”. These raise or lower all shutters and blinds. VELUX Night may also close windows, depending on your VELUX settings."
+          "summary": "Link your VELUX ACTIVE account to discover roller shutters and optionally enable two VELUX scenes.",
+          "description": "This independent skill requires a VELUX ACTIVE account and a gateway. Alexa discovers individual roller shutters. When linking a single home with one gateway, you can also enable two scenes. “Morgenlicht” raises all shutters and blinds. “Abendruhe” lowers them and may also close windows, depending on your VELUX settings."
         },
         "de-DE": {
           "name": "Velux Smart Home Skill",
-          "summary": "Verknüpfe dein VELUX ACTIVE Konto, damit Alexa deine Gateways und Rollläden erkennt.",
-          "description": "Für diesen unabhängigen Skill brauchst du ein VELUX ACTIVE Konto und ein Gateway. Alexa erkennt jeden Rollladen einzeln. Bei einem Zuhause mit einem Gateway kannst du beim Verknüpfen auch die Szenen „VELUX Morgen“ und „VELUX Nacht“ freigeben. Sie öffnen oder schließen alle Rollläden und Rollos. Je nach Einstellung schließt „VELUX Nacht“ auch Fenster."
+          "summary": "Verknüpfe dein VELUX ACTIVE Konto, um Rollläden zu erkennen und auf Wunsch zwei Szenen zu nutzen.",
+          "description": "Für diesen unabhängigen Skill brauchst du ein VELUX ACTIVE Konto und ein Gateway. Alexa erkennt jeden Rollladen einzeln. Bei einem Zuhause mit einem Gateway kannst du beim Verknüpfen auch zwei Szenen freigeben. „Morgenlicht“ öffnet alle Rollläden und Rollos. „Abendruhe“ schließt sie. Je nach deinen VELUX-Einstellungen schließt „Abendruhe“ auch Fenster."
         }
       },
       "category": "SMART_HOME",

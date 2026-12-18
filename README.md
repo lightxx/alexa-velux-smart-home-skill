@@ -1,7 +1,7 @@
 # Alexa Smart Home skill for VELUX ACTIVE
 
-This TypeScript skill links VELUX ACTIVE to Alexa. Staging discovers gateways
-and individual roller shutters. **VELUX Morning** and **VELUX Night** are optional
+This TypeScript skill links VELUX ACTIVE to Alexa. Staging discovers individual
+roller shutters. **Morgenlicht** and **Abendruhe** are optional
 native VELUX scenes. Individual position reporting and control are still pending.
 
 For first-time linking, use **Velux Smart Home Skill** under **Your Skills → Dev**
@@ -15,8 +15,15 @@ belongs to the separate [invitation flow](src/development.ts).
 The [hosted discovery handler](src/shutters.ts) maps each `NXO` module explicitly identified
 as `shutter` to an [exterior blind](https://developer.amazon.com/docs/alexaplus/device-apis/alexa-discovery).
 It keeps the device name when possible, disambiguates duplicates with room names
-and numbers, and derives an opaque ID from the account link and module ID.
-The optional live check below compares those IDs across renewal and prints counts.
+and numbers, and derives an opaque ID from a [persistent seed](src/endpoint-identity.ts)
+and the VELUX module ID. The gateway stays visible in the account review and
+is used internally for scenes. Hosted discovery omits it.
+
+**Upgrading from version 11** requires one discovery on the current link to
+preserve the existing IDs before unlinking. After that, signing in again to
+the same VELUX account and home preserves shutter and scene IDs. Each new
+link still requires its own permission for scenes.
+The optional live check below compares shutter IDs across renewal and prints counts.
 Unnamed shutters use the language of the hosted confirmation page. Existing
 links without a stored language use English for these fallback labels.
 The separate invitation skill continues to discover gateways only.
@@ -26,11 +33,13 @@ The separate invitation skill continues to discover gateways only.
 The [scene handler](src/scenes.ts) exposes two activation-only
 [Alexa scenes](https://developer.amazon.com/docs/alexaplus/device-apis/alexa-scenecontroller).
 Each activation sends one command to the gateway. No Alexa group is needed.
+The [scene names](src/web/i18n.ts) stay the same in English and German
+because the linking browser and the Echo can use different languages.
 
-| English | German | Gateway scenario | Effect |
-| --- | --- | --- | --- |
-| VELUX Morning | VELUX Morgen | `wake_up` | Raise all shutters and blinds |
-| VELUX Night | VELUX Nacht | `bedtime` | Lower all shutters and blinds and optionally close windows |
+| Alexa scene | Gateway scenario | Effect |
+| --- | --- | --- |
+| Morgenlicht | `wake_up` | Raise all shutters and blinds |
+| Abendruhe | `bedtime` | Lower all shutters and blinds and optionally close windows |
 
 The gateway follows its current [VELUX scenario settings](https://info.velux.ch/de-ch/velux-active-support).
 Review them before testing, especially the window option. **Discovery-only
@@ -42,7 +51,8 @@ On December 18, 2026, offline inspection of the [verified Android release](#chec
 3.4.2.0 (791304200) traced the two dashboard actions through `ApplyScenarioAction`
 to the gateway's `scenario` field. The request uses the
 [community client's sync request format](https://github.com/Niek/ha-velux-active/blob/5c91f6db0b5097104e4b436f27f4f3ae320d0309/custom_components/velux_active/signing.py#L53-L71).
-The mapping is based on static inspection. Live gateway acceptance remains to be tested.
+The [staging test](docs/account-linking-next-steps.md#2-staging-checks-on-december-18-2026)
+confirmed German voice activation of Morgenlicht. Abendruhe still needs a live test.
 
 ## Website languages and themes
 
@@ -95,7 +105,7 @@ KMS-encrypted grants in DynamoDB.
 
 **Automated tests** simulate Alexa and the provider. The [hosted flow tests](test/hosted.test.ts)
 cover duplicate submissions, outages, consent, preview, cancellation, and rediscovery
-of gateways and shutters with an existing link.
+of shutters and scenes after a complete unlink and relink.
 The [broker tests](test/auth.test.ts) check that concurrent requests share a refresh and
 that a fresh broker can read rotated tokens from encrypted storage.
 
@@ -104,6 +114,11 @@ on version 9. Version 10 adds opt-in scenes. The deployed bundle matched the
 local build and an invalid scene token was rejected. The
 [scene tests](test/scenes.test.ts) and [linking tests](test/hosted.test.ts)
 use a simulated provider. No live scene ran during deployment.
+Version 12 omits the gateway and preserves identities across relinking.
+The compiled version 11 and 12 bundles returned identical shutters and scenes
+in a simulated migration followed by three full unlink and relink cycles.
+After rediscovery on version 13, Alexa listed Morgenlicht and Abendruhe
+once each. VELUX accepted the voice command for Morgenlicht.
 All three Alexa callback addresses passed the sign-in page and cancellation
 checks in both English and German. The checks used no VELUX credentials and
 stopped at the redirect to Amazon.

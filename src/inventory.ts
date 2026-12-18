@@ -1,4 +1,5 @@
 import { InvalidGrant } from "./broker.js";
+import { hash } from "./store.js";
 
 type Module = { type: string; id: string; name?: string; velux_type?: string; room_id?: string };
 type Room = { id: string; name?: string; module_ids?: string[] };
@@ -12,8 +13,8 @@ export type Device = {
 };
 
 export type DirectoryEntry = Omit<Device, "kind"> & (
-  { kind: "Gateway"; gatewayId: string; homeId?: string; timezone?: string } |
-  { kind: "Rollladen"; shutterId: string } |
+  { kind: "Gateway"; gatewayId: string; homeId?: string; timezone?: string; identity?: string } |
+  { kind: "Rollladen"; shutterId: string; identity?: string } |
   { kind: Exclude<Device["kind"], "Gateway" | "Rollladen"> }
 );
 
@@ -67,6 +68,20 @@ function validModule(value: unknown): value is Module {
     typeof value.type === "string" && !!value.type;
 }
 
+// Use only the authenticated homesdata response. Never keep a user name or
+// email in the directory. Some VELUX responses identify only the home.
+function homeIdentity(user: unknown, home: unknown) {
+  if (typeof home !== "string" || !home.trim()) return undefined;
+  let account: string | null = null;
+  if (record(user)) {
+    const id = user.id ?? user._id;
+    if (typeof id === "string" && id.trim()) account = "id:" + id;
+    else if (typeof user.email === "string" && user.email.trim())
+      account = "email:" + user.email.trim().toLowerCase();
+  }
+  return hash(JSON.stringify(["velux", account, home]));
+}
+
 // Both the private test and hosted sign-in use the same homesdata response.
 export function parseHomesData(payload: unknown): DirectoryEntry[] {
   if (!record(payload) || payload.error || !record(payload.body) || payload.body.error ||
@@ -82,6 +97,7 @@ export function parseHomesData(payload: unknown): DirectoryEntry[] {
     if (!Array.isArray(modules) || !modules.every(validModule) ||
         !Array.isArray(rooms) || !rooms.every(validRoom)) throw new Error("Invalid inventory");
     const homeName = homes.length > 1 ? label(home.name) || (i + 1) : "";
+    const identity = homeIdentity(payload.body.user, home.id);
     for (const m of modules) {
       if (!/^NX[A-Z]$/.test(m.type) || seen.has(m.id)) continue;
       seen.add(m.id);
@@ -90,9 +106,11 @@ export function parseHomesData(payload: unknown): DirectoryEntry[] {
       const display = { name: label(m.name, m.id), home: homeName, room: label(room?.name, room?.id) };
       const type = kind(m);
       if (type === "Gateway") entries.push({ ...display, kind: type, gatewayId: m.id,
+        ...(identity && { identity }),
         ...(homes.length === 1 && typeof home.id === "string" && { homeId: home.id }),
         ...(typeof home.timezone === "string" && { timezone: home.timezone }) });
-      else if (type === "Rollladen") entries.push({ ...display, kind: type, shutterId: m.id });
+      else if (type === "Rollladen") entries.push({ ...display, kind: type, shutterId: m.id,
+        ...(identity && { identity }) });
       else entries.push({ ...display, kind: type });
     }
   }

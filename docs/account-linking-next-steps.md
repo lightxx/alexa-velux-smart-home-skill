@@ -8,7 +8,7 @@ Leave any existing **VELUX Verbindungstest** link in place. Its
 ## Enable and test the native scenes
 
 1. In VELUX ACTIVE, review **Settings → Scenarios**. Both actions affect all
-   shutters and blinds. VELUX Night can also close roof windows. Check the
+   shutters and blinds. Abendruhe can also close roof windows. Check the
    [VELUX settings](https://info.velux.ch/de-ch/velux-active-support) before activation.
 2. If you already opted in to scenes, keep the link and run discovery again
    to refresh their names. Renaming a scene preserves its ID and permission.
@@ -16,12 +16,15 @@ Leave any existing **VELUX Verbindungstest** link in place. Its
    For a discovery-only link, disable and re-enable **Velux Smart Home Skill**,
    sign in, check the optional scene permission and confirm. Linking and
    discovery send no movement commands.
-3. Check discovery for the gateway, individual shutters and two scenes. If
-   necessary, ask Alexa to discover devices. The review language determines the scene names.
-4. With the devices in view and clear to move, try **“Alexa, activate VELUX Morning”**
-   or **“Alexa, activate VELUX Night”**. In German, use **„Alexa, aktiviere VELUX Morgen“**
-   or **„Alexa, aktiviere VELUX Nacht“**. Compare the result with the VELUX app.
-   Alexa may answer a greeting itself. For another phrase, assign a voice trigger to the scene
+3. Check discovery for the individual shutters and the two scenes **Morgenlicht**
+   and **Abendruhe**. The names are the same for English and German setup.
+   The gateway appears only in the setup preview. You can also search the
+   [Alexa developer console device list](https://developer.amazon.com/alexa/console/ask/devices/)
+   by scene name without activating a scene.
+4. With the devices in view and clear to move, try **„Alexa, aktiviere Morgenlicht“**
+   or **„Alexa, aktiviere Abendruhe“**. In English, use **“Alexa, activate Morgenlicht”**
+   or **“Alexa, activate Abendruhe”**. Compare the result with the VELUX app.
+   For another phrase, assign a voice trigger to the scene
    in an [Alexa routine](https://digprjsurvey.amazon.com/csad/help/node/GJWYQVSUF3W9V7N9).
 
 The hosted Lambda logs `scenesAvailable` and the number of scenes returned during
@@ -32,18 +35,27 @@ Only a physical check can confirm the final positions.
 
 ## Test individual shutters with an existing link
 
+When upgrading to version 12, run discovery once **before unlinking**. The first
+discovery records a stable naming seed for each VELUX home with shutters. It
+preserves the IDs from the active link. If you have already unlinked, the next
+discovery establishes the IDs that future links will reuse. An old gateway
+tile may still need to be removed once in the Alexa app.
+
 Ask **“Alexa, discover my devices”** or **“Alexa, suche nach Geräten”**.
 [Alexa sends a new Discover request](https://developer.amazon.com/docs/alexaplus/smarthome/discovery)
 with the current access token. Check **Devices** for each roller shutter.
 The hosted Lambda logs a `hosted.discovery` entry with
-counts of gateways, shutters and unclassified motors. Device names, IDs and
-credentials stay out of that entry.
+counts of published gateways (zero), shutters, scenes and unclassified motors.
+`inventoryGateways` counts gateways found on the VELUX side. `homesReusingIds`
+counts homes using a seed from an earlier link. Device names, IDs and credentials
+stay out of that entry.
 
 If the list stays stale, check the counts first. Zero shutters in a successful
 response warrants checking the provider's device types. If the response includes
 the shutters but the app omits them, [Amazon's testing guide](https://developer.amazon.com/docs/alexaplus/smarthome/debug-your-smart-home-addon)
 recommends disabling and re-enabling the development skill after discovery code
-changes. Relinking creates a fresh link and new endpoint IDs.
+changes. Relinking issues fresh credentials. Check that the shutters appear
+only once and that scenes return only after opting in again.
 
 ## 1. Start from Alexa
 
@@ -57,7 +69,7 @@ page. Opening the authorization URL directly returns an invalid request.
 1. Start linking, then tap **Cancel** or **Abbrechen**. Confirm that Alexa leaves the account unlinked.
 2. Restart and sign in with the real test account's VELUX credentials. No invitation or desktop helper should appear.
 3. Compare the preview with the VELUX app. Check that **Link account** or **Konto verknüpfen** appears above the device list.
-4. Confirm the link. Verify that Alexa reports success and discovers the expected gateways and roller shutters.
+4. Confirm the link. Verify that Alexa reports success and discovers the expected roller shutters and any opted-in scenes.
 5. After the provider access token expires, run discovery again. Verify renewal without a new sign-in.
 6. Unlink the staging skill. Verify that the previous skill authorization no longer grants access.
    Record separately whether the provider authorization remains active.
@@ -100,6 +112,22 @@ to the scene names. Comparing the two builds with the same simulated link
 confirmed that all endpoint IDs remained stable. Staging discovery again
 returned both scenes and all expected shutters.
 
+Version 12 removed the gateway from hosted discovery. The active deployment
+matched the local bundle. The six sign-in and cancellation checks passed, and
+staging rejected a synthetic discovery request with an invalid token. Automated
+tests compared the two bundles using simulated VELUX data.
+
+Version 13 uses Morgenlicht and Abendruhe for both setup languages. Tests
+compared the version 12 and 13 bundles with simulated English and German
+links. All shutter and scene IDs stayed the same. The active staging code
+matched the tested build. Both development descriptions were updated, all
+six sign-in and cancellation checks passed, and discovery rejected an invalid
+token.
+
+After rediscovery on the existing link, Alexa listed each new scene once.
+The tester confirmed that **„Alexa, aktiviere Morgenlicht“** worked. Staging
+recorded one successful VELUX request. Abendruhe still needs a live test.
+
 ## 3. Implementation and regression tests
 
 | Work | Where to look | How to tell it works |
@@ -107,7 +135,7 @@ returned both scenes and all expected shutters.
 | Collect credentials, consent, cancellation and expiry | [Consent](../src/consent.ts), [HTTP routes](../src/http.ts) and [page rendering](../src/pairing-page.ts) | The setup page takes the VELUX email, password and consent checkbox. Canceling creates no link. Expired or duplicate requests cannot restore one. |
 | Exchange credentials and handle renewal | [Provider](../src/provider.ts), [ProviderTokens](../src/store.ts) and [broker](../src/broker.ts) | `signIn` returns an access token, refresh token and expiry; the password is discarded. A later request still works after renewal. |
 | Reuse encrypted storage | [AWS storage](../src/aws.ts) | A new service instance can use the saved grant. Alexa receives separate skill tokens. |
-| Reuse the device list | [Inventory](../src/inventory.ts) and [hosted endpoints](../src/shutters.ts) | The preview lists the test account's devices. Alexa discovers gateways and roller shutters. |
+| Reuse the device list | [Inventory](../src/inventory.ts) and [hosted endpoints](../src/shutters.ts) | The preview lists the test account's devices. Alexa discovers roller shutters and any enabled scenes. |
 
 See the [deployment runbook](hosted-deployment.md) for the staging stack and
 [authentication interface](authentication-interface.md) for the provider settings.

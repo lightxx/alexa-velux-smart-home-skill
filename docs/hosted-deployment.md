@@ -166,7 +166,8 @@ Only one stack can own the hostname at a time.
 
 Do a first-time account link in the Alexa app against this skill with a VELUX test
 account: sign in on the setup page, confirm the device preview, and check Alexa
-reports success and discovers the gateway(s). Then exercise cancellation (no link
+reports success and discovers individual shutters and opted-in scenes. Confirm
+that the gateway appears only in the setup preview. Then exercise cancellation (no link
 created) and an unlinked restart. Record only sanitized outcomes — no passwords,
 tokens, device names, or full callback URLs (tracked in
 [issue #3](https://github.com/lightxx/alexa-velux-smart-home-skill/issues/3)).
