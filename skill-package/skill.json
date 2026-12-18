@@ -4,13 +4,13 @@
       "locales": {
         "en-GB": {
           "name": "Velux Smart Home Skill",
-          "summary": "Link your VELUX ACTIVE account to discover roller shutters and optionally enable two VELUX scenes.",
-          "description": "This independent skill requires a VELUX ACTIVE account and a gateway. Alexa discovers individual roller shutters. When linking a single home with one gateway, you can also enable two scenes. “Morgenlicht” raises all shutters and blinds. “Abendruhe” lowers them and may also close windows, depending on your VELUX settings."
+          "summary": "Control individual VELUX ACTIVE roller shutters and choose whether to enable two scenes.",
+          "description": "This independent skill requires a VELUX ACTIVE account, a gateway and compatible roller shutters. Enable the skill in the Alexa app, sign in and review your devices. You can let Alexa open, close or set individual shutters to a percentage and check their position. For a single home with one gateway, you can separately enable two scenes. “Morgenlicht” raises all shutters and blinds. “Abendruhe” lowers them and may also close windows, depending on your VELUX settings."
         },
         "de-DE": {
           "name": "Velux Smart Home Skill",
-          "summary": "Verknüpfe dein VELUX ACTIVE Konto, um Rollläden zu erkennen und auf Wunsch zwei Szenen zu nutzen.",
-          "description": "Für diesen unabhängigen Skill brauchst du ein VELUX ACTIVE Konto und ein Gateway. Alexa erkennt jeden Rollladen einzeln. Bei einem Zuhause mit einem Gateway kannst du beim Verknüpfen auch zwei Szenen freigeben. „Morgenlicht“ öffnet alle Rollläden und Rollos. „Abendruhe“ schließt sie. Je nach deinen VELUX-Einstellungen schließt „Abendruhe“ auch Fenster."
+          "summary": "Steuere deine VELUX ACTIVE Rollläden einzeln und aktiviere auf Wunsch zwei Szenen.",
+          "description": "Für diesen unabhängigen Skill brauchst du ein VELUX ACTIVE Konto, ein Gateway und kompatible Rollläden. Aktiviere den Skill in der Alexa-App, melde dich an und prüfe deine Geräte. Du kannst Alexa erlauben, einzelne Rollläden zu öffnen, zu schließen, auf einen Prozentwert zu stellen und ihre Position abzufragen. Bei einem Zuhause mit einem Gateway kannst du zwei Szenen separat freigeben. „Morgenlicht“ öffnet alle Rollläden und Rollos. „Abendruhe“ schließt sie. Je nach deinen VELUX-Einstellungen schließt „Abendruhe“ auch Fenster."
         }
       },
       "category": "SMART_HOME",

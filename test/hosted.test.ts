@@ -200,7 +200,7 @@ test("an existing link discovers new shutters on the next request without relink
   }
   assert.doesNotMatch(JSON.stringify(event), /private-|vendor-|Fenster/);
   assert.deepEqual(logs.mock.calls.at(-1)?.arguments,
-    ["hosted.discovery", JSON.stringify({ gateways: 0, shutters: 2, inventoryGateways: 1, homesReusingIds: 0, unknownMotors: 0 })]);
+    ["hosted.discovery", JSON.stringify({ gateways: 0, shutters: 2, controllable: 0, inventoryGateways: 1, homesReusingIds: 0, unknownMotors: 0 })]);
   assert.deepEqual((await routes.discover(request)).event.payload, event.payload);
   assert.equal(stats.login, 0);
   assert.equal(stats.refresh, 0);
@@ -554,7 +554,7 @@ test("consenting to native scenes adds two endpoints for 11 shutters and sends o
   assert.doesNotMatch(JSON.stringify(discovery), /private-|wake_up|bedtime|vendor-|Europe/);
   assert.equal(calls.length, 0);
   assert.deepEqual(JSON.parse(logs.mock.calls.at(-1)!.arguments[1]),
-    { gateways: 0, shutters: 11, inventoryGateways: 1, homesReusingIds: 0,
+    { gateways: 0, shutters: 11, controllable: 0, inventoryGateways: 1, homesReusingIds: 0,
       scenes: 2, scenesAvailable: true, unknownMotors: 0 });
 
   app.stats.time += 10800;
@@ -603,6 +603,7 @@ test("preview must offer native scenes and consent is optional even for an eligi
   const original = await app.review();
   assert.doesNotMatch(original.page.body, /name="scenes"/);
   assert.equal((await app.post({ ...original.confirm, scenes: "velux-scenes-v1" })).status, 400);
+  assert.equal((await app.post({ ...original.confirm, shutters: "velux-shutters-v1" })).status, 400);
   app.setRead(async () => [gateway, ...shutters]);
   const { confirm, page } = await app.review();
   assert.match(page.body, /name="scenes"/);
@@ -612,6 +613,37 @@ test("preview must offer native scenes and consent is optional even for an eligi
   assert("endpoints" in discovery.event.payload && discovery.event.payload.endpoints.length === 11);
   assert.equal((await app.routes.activate(activation(tokens.access_token, "scene-fake"))).event.header.name, "ErrorResponse");
   assert.equal(sends, 0);
+});
+
+test("the Alexa app grants independent shutter control only for the latest reviewed inventory", async () => {
+  const accountId = random();
+  let original: string[] | undefined;
+  for (const controls of [false, true]) for (const scenes of [false, true]) {
+    const app = await pending(async () => { assert.fail("unexpected scene"); }, accountId);
+    app.setRead(async () => [gateway, ...shutters, window]);
+    const { page, confirm } = await app.review();
+    assert.match(page.body, /name="shutters" value="velux-shutters-v1"/);
+    assert.doesNotMatch(page.body, / checked|private-/);
+    assert.equal((await app.post({ ...confirm, shutters: "true" })).status, 400);
+    const approved = await app.post({ ...confirm, ...(controls && { shutters: "velux-shutters-v1" }),
+      ...(scenes && { scenes: "velux-scenes-v1" }) });
+    assert.equal(approved.status, 303);
+    const reply = await app.redeem(new URL(approved.location).searchParams.get("code")!);
+    const inspect = async (sceneCount: number) => {
+      const { event } = await app.routes.discover(directive(JSON.parse(reply.body).access_token));
+      assert("endpoints" in event.payload);
+      const devices = event.payload.endpoints.filter(e => e.displayCategories.includes("EXTERIOR_BLIND"));
+      assert.equal(devices.length, 11);
+      assert.equal(event.payload.endpoints.length, 11 + sceneCount);
+      const ids = devices.map(d => d.endpointId);
+      original ??= ids;
+      assert.deepEqual(ids, original);
+      return devices.filter(d => d.capabilities.some(c => c.interface === "Alexa.RangeController")).length;
+    };
+    assert.equal(await inspect(scenes ? 2 : 0), controls ? 11 : 0);
+    app.setRead(async () => [{ ...gateway, id: "replacement" }, ...shutters]);
+    assert.equal(await inspect(0), 0);
+  }
 });
 
 test("relinking reuses all shutter and scene IDs but requires fresh consent and tokens", async t => {

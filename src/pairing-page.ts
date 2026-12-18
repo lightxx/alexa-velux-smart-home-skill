@@ -25,8 +25,8 @@ export function codePage(language: Language, state: string, invalid = false) {
   return render(language, templates.invite, { state, invalid });
 }
 
-export function signInPage(language: Language, brand: string, state: string, cancel: string, error?: "credentials") {
-  return render(language, templates.signIn, { state, cancel, invalid: error === "credentials" }, brand);
+export function signInPage(language: Language, brand: string, state: string, cancel: string, error?: "credentials", website = false) {
+  return render(language, templates.signIn, { state, cancel, base: website ? "portal" : "oauth", invalid: error === "credentials" }, brand);
 }
 
 export function signInUnavailablePage(language: Language, brand: string, cancel: string) {
@@ -34,7 +34,7 @@ export function signInUnavailablePage(language: Language, brand: string, cancel:
 }
 
 export function reviewPage(language: Language, state: string, devices?: Device[],
-                           hosted?: { brand: string; proof: string; scenes?: string }) {
+                           hosted?: { brand: string; proof: string; scenes?: string; shutters?: string; website?: boolean }) {
   const copy = translations[language];
   const t = copy.text;
   const hubs = devices?.filter(d => d.kind === "Gateway").length ?? 0;
@@ -45,9 +45,9 @@ export function reviewPage(language: Language, state: string, devices?: Device[]
     return { tile, path: icons[tile], title: name || label, detail };
   });
   return render(language, templates.review, {
-    state, hosted, signedIn: !!devices,
+    state, hosted, base: hosted?.website ? "portal" : "oauth", signedIn: !!devices,
     heading: !devices ? t.offlineTitle : devices.length ? copy.count("found", devices.length) : t.noDevices,
-    message: !devices ? t.offlineHelp : !hubs ? "" : hosted?.scenes ? t.sceneScope :
+    message: !devices ? t.offlineHelp : !hubs ? "" : hosted?.scenes || hosted?.shutters ? t.sceneScope :
       hosted ? t.hostedScope : copy.count("scope", hubs),
     warning: devices && !hubs && t.needGateway,
     action: hubs ? "confirm" : "review", label: hubs ? t.link : t.retry,
@@ -55,10 +55,10 @@ export function reviewPage(language: Language, state: string, devices?: Device[]
   }, hosted?.brand);
 }
 
-export function retryPage(language: Language, brand: string, state: string, error: "empty" | "unavailable") {
+export function retryPage(language: Language, brand: string, state: string, error: "empty" | "unavailable" | "unsupported", website = false) {
   const t = translations[language].text;
   return render(language, templates.review, {
-    state, hosted: true, signedIn: true, retry: true, heading: t.reviewTitle,
-    warning: error === "empty" ? t.missingGateway : t.loadError,
+    state, hosted: true, base: website ? "portal" : "oauth", signedIn: true, retry: true, heading: t.reviewTitle,
+    warning: error === "empty" ? t.missingGateway : error === "unsupported" ? t.noShutters : t.loadError,
   }, brand);
 }

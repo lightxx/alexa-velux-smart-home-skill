@@ -23,8 +23,10 @@ async def main():
         try:
             async with aiohttp.ClientSession(trust_env=False, cookie_jar=aiohttp.DummyCookieJar()) as http:
                 client = login["LoginOnly"](http, report)
-                if sys.argv[1:] == ["login"]:
-                    email, password = login["prompt"](message)
+                if sys.argv[1:] in (["login"], ["positions"]):
+                    prompt = message if sys.argv[1] == "login" else login["PROMPT"].replace(
+                        "a read-only home check", "read-only home and shutter position checks")
+                    email, password = login["prompt"](prompt)
                     auth = VeluxActiveAuth(client, username=email, password=password)
                     tokens = await auth.async_login()
                 elif sys.argv[1:] == ["refresh"]:

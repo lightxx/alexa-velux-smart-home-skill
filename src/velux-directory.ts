@@ -1,10 +1,10 @@
 import { parseHomesData, projectInventory, readHomesData, type DirectoryEntry } from "./inventory.js";
 
 export type { DirectoryEntry } from "./inventory.js";
-export type DeviceDirectory = (access: string) => Promise<readonly DirectoryEntry[]>;
+export type DeviceDirectory = (access: string, deadline?: AbortSignal) => Promise<readonly DirectoryEntry[]>;
 
 export interface DirectoryAdapter {
-  read(access: string, transport?: typeof fetch): Promise<unknown>;
+  read(access: string, transport?: typeof fetch, deadline?: AbortSignal): Promise<unknown>;
   parse(payload: unknown): readonly DirectoryEntry[];
 }
 
@@ -16,7 +16,7 @@ export function createVeluxDirectory(transport?: typeof fetch): DeviceDirectory 
 }
 
 export function directoryFrom(adapter: DirectoryAdapter, transport?: typeof fetch): DeviceDirectory {
-  return async access => adapter.parse(await adapter.read(access, transport));
+  return async (access, deadline) => adapter.parse(await adapter.read(access, transport, deadline));
 }
 
 export async function readDirectory(directory: DeviceDirectory, access: string) {

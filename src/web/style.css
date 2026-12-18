@@ -224,6 +224,29 @@ b {
 li small {
   margin-top: 0.1rem;
 }
+@media (max-width: 420px), (max-height: 580px) {
+  .review {
+    padding: 0.75rem;
+  }
+  .review header {
+    margin-bottom: 0.65rem;
+  }
+  .review h1 {
+    margin: 0.3rem 0;
+  }
+  .review p {
+    margin: 0.3rem 0 0.65rem;
+  }
+  .review .notice {
+    gap: 0.5rem;
+    padding: 0.65rem;
+    margin-bottom: 0.55rem;
+    line-height: 1.32;
+  }
+  .review .notice label {
+    margin: 0;
+  }
+}
 @media (prefers-color-scheme: dark) {
   body {
     background: #0d191e;

@@ -6,9 +6,10 @@
     "node": ">=24"
   },
   "scripts": {
+    "preview:portal": "npm run build && node dist/test/preview.js",
     "test:browser": "npm run build && node --test dist/test/phone.js",
     "test:live": "npm run build && node dist/test/live.js",
-    "build": "tsc -p tsconfig.json && esbuild src/web/templates.ts --bundle --platform=node --format=esm --loader:.html=text --loader:.css=text --outfile=dist/src/web/templates.js",
+    "build": "tsc -p tsconfig.json && esbuild src/web/templates.ts src/web/portal-templates.ts --bundle --platform=node --format=esm --loader:.html=text --loader:.css=text --outdir=dist/src/web",
     "test": "npm run build && node --test dist/test/*.test.js",
     "test:dynamo": "npm run build && node scripts/test-dynamo.mjs",
     "verify": "npm test && npm run test:dynamo"

@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { test, type TestContext } from "node:test";
 import { chromium, type Page } from "playwright-core";
 import { account, config, fixture, origin, redirect } from "./fixture.js";
+import { website } from "./portal-fixture.js";
 import { MemoryStore } from "./local.js";
 import { Linking } from "../src/http.js";
 import { HostedConsent } from "../src/consent.js";
@@ -159,17 +160,12 @@ async function hostedSetup(t: TestContext, locale: "de-AT" | "en-US") {
   // A real browser enforces form-action across the redirect back to Alexa. Serve the skill
   // and a stand-in Alexa callback from one local TLS server on two real origins, and map
   // both hostnames onto it so the browser performs genuine cross-origin navigation.
-  const certDir = mkdtempSync(join(tmpdir(), "velux-tls-"));
-  t.after(() => rmSync(certDir, { recursive: true, force: true }));
-  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-days", "2", "-nodes",
-    "-keyout", join(certDir, "key.pem"), "-out", join(certDir, "cert.pem"),
-    "-subj", "/CN=link.example", "-addext", "subjectAltName=DNS:link.example,DNS:alexa.example"],
-    { stdio: "ignore" });
+  const tls = localCertificate(t);
   const posts: string[] = [];
   const callbacks: URL[] = [];
   const callbackOrigin = new URL(redirect).origin, callbackPath = new URL(redirect).pathname;
   const server: Server = createServer(
-    { key: readFileSync(join(certDir, "key.pem")), cert: readFileSync(join(certDir, "cert.pem")) },
+    tls,
     (req, res) => void (async () => {
       if (("https://" + (req.headers.host ?? "")).startsWith(callbackOrigin)) {
         // The browser followed the account-linking redirect to Alexa's own callback origin.
@@ -211,7 +207,7 @@ async function hostedSetup(t: TestContext, locale: "de-AT" | "en-US") {
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       const background = await page.locator("body").evaluate(el => getComputedStyle(el).backgroundColor);
       assert.equal(background, colorScheme === "light" ? "rgb(244, 247, 247)" : "rgb(13, 25, 30)");
-      await page.screenshot({ path: `.local/hosted-flow/${locale}-${colorScheme}-${name}.png`, fullPage: true });
+      await page.screenshot({ path: `.local/hosted-flow/${locale}-${colorScheme}-${name}.png`, fullPage: name !== "2-compact" });
     }
   };
   const submitSetup = async () => {
@@ -245,13 +241,19 @@ async function hostedSetup(t: TestContext, locale: "de-AT" | "en-US") {
   assert.deepEqual(posts, [origin]);
   assert.equal(reads, 1);
   const scenes = page.getByRole("checkbox", { name: en ? /Morgenlicht.*Abendruhe.*windows/ : /Morgenlicht.*Abendruhe.*Fenster/ });
+  const shutters = page.getByRole("checkbox", { name: en ? /roller shutter.*position/ : /Rollladen.*Position/ });
+  assert.equal(await shutters.isChecked(), false);
+  assert.equal(await shutters.evaluate(el => el.hasAttribute("required")), false);
   assert.equal(await scenes.isChecked(), false);
   assert.equal(await scenes.evaluate(el => el.hasAttribute("required")), false);
   assert.equal(await page.locator('input[type="password"]').count(), 0);
   assert.equal(await page.getByRole("listitem").count(), 5);
   await capture("2-devices");
+  await shutters.check();
+  assert.equal(await scenes.isChecked(), false);
   await scenes.check();
   await page.setViewportSize({ width: 320, height: 480 });
+  await capture("2-compact");
   const confirm = page.getByRole("button", { name: labels.link });
   const box = await confirm.boundingBox();
   assert(box && box.y > 0 && box.y + box.height < 480);
@@ -299,3 +301,104 @@ async function hostedSetup(t: TestContext, locale: "de-AT" | "en-US") {
   assert.deepEqual(Object.fromEntries(callbacks[0]!.searchParams),
     { state: params.get("state"), error: "access_denied" });
 }
+
+function localCertificate(t: TestContext) {
+  const certDir = mkdtempSync(join(tmpdir(), "velux-tls-"));
+  t.after(() => rmSync(certDir, { recursive: true, force: true }));
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-days", "2", "-nodes",
+    "-keyout", join(certDir, "key.pem"), "-out", join(certDir, "cert.pem"),
+    "-subj", "/CN=link.example", "-addext", "subjectAltName=DNS:link.example,DNS:alexa.example"],
+    { stdio: "ignore" });
+  return { key: readFileSync(join(certDir, "key.pem")), cert: readFileSync(join(certDir, "cert.pem")) };
+}
+
+test("website setup and management navigate across origins with secure cookies and no skill login", async t => {
+  const app = website(new MemoryStore());
+  const server = createServer(localCertificate(t), (req, res) => void (async () => {
+    const url = new URL(req.url!, "https://" + req.headers.host);
+    if (url.pathname === "/favicon.ico") return res.writeHead(204).end();
+    if (url.host === "www.amazon.com") {
+      // Only a local stand-in acknowledgement. The browser has no route to real Amazon.
+      assert.equal(url.pathname, "/ap/oa");
+      assert(!req.headers.cookie);
+      app.api.challenge = url.searchParams.get("code_challenge")!;
+      const state = url.searchParams.get("state")!;
+      assert.match(state, /^[\w-]{43}$/);
+      return res.writeHead(302, { location: "https://na.account.amazon.com/ap/signin?state=" + state }).end();
+    }
+    if (url.host === "na.account.amazon.com") {
+      assert(!req.headers.cookie);
+      const state = url.searchParams.get("state")!;
+      assert.match(state, /^[\w-]{43}$/);
+      res.writeHead(200, { "content-type": "text/html" });
+      return res.end(`<a href="${origin}/portal/amazon?state=${state}&amp;code=amazon-code">Approve</a>`);
+    }
+    assert.equal(url.origin, origin);
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const body = req.method === "POST" ?
+      Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString())) : undefined;
+    const result = await app.send(url.href, req.headers.cookie, body, {
+      origin: req.headers.origin ?? "", "accept-language": req.headers["accept-language"] ?? "",
+      "content-type": req.headers["content-type"] ?? "",
+    });
+    res.writeHead(result.status, { ...result.headers, "set-cookie": result.cookies });
+    res.end(result.body);
+  })().catch(() => res.writeHead(500).end()));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const port = (server.address() as AddressInfo).port;
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const browser = await chromium.launch({
+    ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: "chrome" }),
+    args: [`--host-resolver-rules=MAP link.example 127.0.0.1:${port}, MAP www.amazon.com 127.0.0.1:${port}, MAP na.account.amazon.com 127.0.0.1:${port}, MAP * ~NOTFOUND`,
+      "--proxy-server=direct://"],
+  });
+  t.after(() => browser.close());
+  for (const locale of ["en-US", "de-AT"]) {
+    const en = locale === "en-US";
+    const page = await browser.newPage({ locale, ignoreHTTPSErrors: true });
+    page.setDefaultTimeout(5000);
+    await page.goto(origin);
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.emulateMedia({ colorScheme: width === 768 || width === 320 ? "dark" : "light" });
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      const hero = await page.locator(".hero").boundingBox();
+      assert(hero && hero.width > width * .8);
+      // Capture in one viewport so Chrome doesn't stitch stale tiles across resizes.
+      const height = await page.evaluate(() => document.documentElement.scrollHeight);
+      await page.setViewportSize({ width, height });
+      assert.equal(await page.locator("header").count(), 1);
+      await page.screenshot({ path: `.local/portal/${locale}-${width}.png` });
+    }
+    await page.setViewportSize({ width: en ? 1280 : 390, height: 844 });
+    assert.equal(app.stats.signInCalls, en ? 0 : 1);
+    await page.locator('a[href="/portal/start"]').click();
+    await page.locator("#email").fill(account.email);
+    await page.locator("#password").fill(account.password);
+    await page.locator("#notice").check();
+    await page.getByRole("button", { name: en ? "Sign in" : "Anmelden" }).click();
+    assert.equal(await page.locator("#scenes").isChecked(), false);
+    assert.equal(await page.locator("#shutters").isChecked(), false);
+    await page.locator("#shutters").check();
+    await page.getByRole("button", { name: en ? "Continue to Amazon" : "Weiter zu Amazon" }).click();
+    const approve = async () => {
+      await page.getByRole("link", { name: "Approve" }).click();
+      await page.getByRole("heading", { name: en ? "Alexa is connected" : "Alexa ist verbunden" }).waitFor();
+      assert.equal(page.url(), origin + "/portal/status");
+    };
+    await approve();
+    await page.screenshot({ path: `.local/portal/${locale}-linked.png`, fullPage: true });
+    await page.locator('button[value="end"]').click();
+    await page.locator('button[value="manage"]').click();
+    await approve();
+    await page.locator('button[value="review"]').click();
+    assert.equal(app.api.linked, true);
+    await page.locator('button[value="disable"]').click();
+    await page.getByRole("heading", { name: en ? "Alexa disconnected" : "Alexa wurde getrennt" }).waitFor();
+    assert.equal(app.stats.signInCalls, en ? 1 : 2);
+    assert.equal(app.api.linked, false);
+    await page.close();
+  }
+});

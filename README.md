@@ -1,14 +1,49 @@
 # Alexa Smart Home skill for VELUX ACTIVE
 
-This TypeScript skill links VELUX ACTIVE to Alexa. Staging discovers individual
-roller shutters. **Morgenlicht** and **Abendruhe** are optional
-native VELUX scenes. Individual position reporting and control are still pending.
+This TypeScript skill links VELUX ACTIVE to Alexa. The hosted code supports
+individual roller shutter controls and two native VELUX scenes, **Morgenlicht**
+and **Abendruhe**. Each option needs its own permission during account linking.
+The [verification record](#what-has-been-verified) distinguishes local tests from staging.
 
 For first-time linking, use **Velux Smart Home Skill** under **Your Skills → Dev**
 in the Alexa app. The [development manifest](skill-package/skill.json) uses the same
 display name in UK English and German. The [staging test](docs/account-linking-next-steps.md)
 opens the hosted staging sign-in page. An **Einmaliger Testcode** prompt
 belongs to the separate [invitation flow](src/development.ts).
+
+## Optional website setup
+
+[Open the development portal](https://velux-staging.t-h.cc/) in English or German.
+Choose **Manage connection** to check an existing link using the Amazon account
+you use for Alexa. Choose **End website session** to leave the link in place.
+
+For a new link, [Connect with Alexa](docs/connect-with-alexa.md) uses existing
+VELUX and Amazon accounts. You can read the instructions without signing in.
+There is no separate skill registration. Setup from the Alexa app still works
+independently of the portal.
+
+Run `npm run preview:portal` for a [local walkthrough with sample devices](docs/connect-with-alexa.md#try-it-locally).
+
+## Individual shutter controls
+
+The [Alexa handler](src/shutter-control.ts) uses
+[Alexa.RangeController](https://developer.amazon.com/docs/alexaplus/device-apis/alexa-rangecontroller)
+with the `Blind.Lift` instance. Select the individual shutter checkbox on the
+device review page. Existing links keep their original permissions. To add
+controls, relink the development skill and grant permission before rediscovery.
+
+| Request for an example shutter named West | Result |
+| --- | --- |
+| “Alexa, open West” or “Alexa, close West” | Set 100% open or 0% open |
+| “Alexa, set West to 40 percent” | Request 40% open |
+| “Alexa, raise West” or “Alexa, lower West” | Adjust by 10 percentage points, bounded at 0 and 100 |
+| Alexa requests the current state | Read the reported position and connectivity on demand |
+
+These are intended phrases for testing. The skill confirms a set point when
+the provider accepts the request. A later state query reads `current_position`
+from the provider. No whole-home scene is used for individual movement.
+See the [staging checklist](docs/account-linking-next-steps.md#test-individual-controls)
+before testing on real hardware.
 
 ## Shutter discovery
 
@@ -22,7 +57,7 @@ is used internally for scenes. Hosted discovery omits it.
 **Upgrading from version 11** requires one discovery on the current link to
 preserve the existing IDs before unlinking. After that, signing in again to
 the same VELUX account and home preserves shutter and scene IDs. Each new
-link still requires its own permission for scenes.
+link still requires its own permissions for individual control and scenes.
 The optional live check below compares shutter IDs across renewal and prints counts.
 Unnamed shutters use the language of the hosted confirmation page. Existing
 links without a stored language use English for these fallback labels.
@@ -117,15 +152,37 @@ of shutters and scenes after a complete unlink and relink.
 The [broker tests](test/auth.test.ts) check that concurrent requests share a refresh and
 that a fresh broker can read rotated tokens from encrypted storage.
 
+The [individual shutter tests](test/shutter-control.test.ts) exercise position queries,
+single-motor commands, relative adjustments, simultaneous requests and retries.
+They also check that permissions survive provider renewal and reject changes to
+the reviewed motors or gateways.
+
 The [scene tests](test/scenes.test.ts) cover eligibility and duplicate requests.
 In a simulated upgrade from version 11 to 12, shutter and scene IDs stayed
 stable through three complete unlink and relink cycles.
+
+**Local read-only check on December 18, 2026.** The real VELUX test account
+returned 11 roller shutters. All 11 resolved to a gateway and returned valid
+positions through the new adapter. No movement requests were sent. This check
+ran outside Alexa and did not verify physical positions.
+
+**Local live movement on December 18, 2026.** A separate, explicitly authorized
+test passed a single relative adjustment through the local directive handler
+and real provider. VELUX accepted one request. The target changed first,
+then the reported opening fell from 100% to 80%. The tester confirmed downward
+movement. The gateway reported a locked home before the command. The request
+addressed only the shutter and did not change the home mode.
 
 **[Hosted staging on December 18, 2026](docs/account-linking-next-steps.md#2-staging-checks-on-december-18-2026).**
 The tester confirmed first-time linking and discovery of all expected shutters.
 After rediscovery on version 13, Alexa listed Morgenlicht and Abendruhe once
 each. VELUX accepted the German voice command for **Morgenlicht**.
 **Abendruhe still needs a live test.**
+
+Version 14 and setup portal version 4 added separate permission for individual
+control. Alexa discovered 11 controllable shutters and two scenes. The skill
+answered live position queries, and the tester confirmed individual shutter
+control by voice and in the Alexa app.
 
 Separate staging checks rejected an invalid scene token and verified sign-in
 page loading and cancellation for all three Alexa callback addresses in English
@@ -191,6 +248,11 @@ Run the live sign-in, discovery, refresh, and local unlink check separately.
 ```sh
 npm run test:live
 ```
+
+For a separate read-only position check, run `npm run test:live -- --positions`.
+This signs in once, reads the inventory and requests one status snapshot per
+home with shutters. It prints counts and sends no movement commands. It skips
+the refresh and local linking exercise.
 
 ### Check the VELUX ACTIVE Android release
 
