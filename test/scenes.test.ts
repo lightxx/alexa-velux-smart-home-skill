@@ -8,7 +8,7 @@ import { fixture, redirect } from "./fixture.js";
 import { MemoryStore } from "./local.js";
 
 const hub = { type: "NXG", id: "private-hub" };
-const shutter = { type: "NXO", velux_type: "shutter", id: "motor", name: "Good night" };
+const shutter = { type: "NXO", velux_type: "shutter", id: "motor", name: "VELUX Night" };
 const home = { id: "private-home", timezone: "Europe/Vienna", modules: [hub, shutter] };
 const parse = (...homes: unknown[]) => parseHomesData({ body: { homes } });
 const entries = parse(home);
@@ -23,11 +23,11 @@ test("scenes require one identified home and gateway, timezone and shutters", ()
   assert(target);
   assert.doesNotMatch(JSON.stringify(projectInventory(entries).devices), /private-|timezone|Vienna/);
   const english = sceneEndpoints("first", target, "en");
-  assert.deepEqual(english.map(e => e.friendlyName), ["Good morning", "Good night"]);
+  assert.deepEqual(english.map(e => e.friendlyName), ["VELUX Morning", "VELUX Night"]);
   assert.deepEqual(english.map(e => e.endpointId), sceneEndpoints("first", target, "de").map(e => e.endpointId));
   assert.notEqual(english[0]!.endpointId, sceneEndpoints("other", target, "en")[0]!.endpointId);
   const devices = hostedEndpoints("first", entries, "en", english.map(e => e.friendlyName));
-  assert.equal(devices[1]!.friendlyName, "Good night 2");
+  assert.equal(devices[1]!.friendlyName, "VELUX Night 2");
 });
 
 async function linked(optIn = true) {
