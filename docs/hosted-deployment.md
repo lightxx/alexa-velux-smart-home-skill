@@ -99,7 +99,9 @@ output from step 1.
     "token": "https://api.netatmo.com/oauth2/token",
     "clientId": "<your VELUX/Netatmo client id>",
     "clientSecret": "<your VELUX/Netatmo client secret>",
-    "scope": "<space-separated provider scopes to read the account's homes>"
+    "scope": "<space-separated provider scopes to read the account's homes>",
+    "userPrefix": "<optional: user_prefix sent with the password sign-in>",
+    "appVersion": "<optional: app_version sent with sign-in and refresh>"
   }
 }
 ```
@@ -112,6 +114,10 @@ output from step 1.
 - The `provider` values come from your registered VELUX/Netatmo client. Set
   `provider.scope` to the permissions needed to read homes; this is independent
   of Alexa's `devices` scope.
+- `provider.userPrefix` / `provider.appVersion` are optional extra form fields for
+  the Netatmo token endpoint. VELUX ACTIVE accounts sign in with
+  `user_prefix=velux` and an `app_version`; omit both for a provider that doesn't
+  need them.
 
 Store it:
 

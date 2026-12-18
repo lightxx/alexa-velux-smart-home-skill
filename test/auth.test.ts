@@ -13,6 +13,7 @@ import { DevelopmentPairing } from "../src/pairing.js";
 import { DEVICE_NOTICE, Linking } from "../src/http.js";
 import { discover, gateways } from "../src/development.js";
 import { inventory } from "../src/inventory.js";
+import { Provider, Relink, SignInRejected, UnusableGrant } from "../src/provider.js";
 
 const { store, close } = await testStore();
 after(close);
@@ -368,6 +369,91 @@ test("permanent rejection unlinks, explicit service outage keeps the grant", asy
   stats.error = "invalid_grant";
   await assert.rejects(broker.withAccess(access_token, inspect), InvalidGrant);
   await assert.rejects(broker.renew(pair.refresh_token), InvalidGrant);
+});
+
+test("provider-specific form fields reach the token endpoint only when configured", async () => {
+  const bodies: URLSearchParams[] = [];
+  const transport: typeof fetch = async (_target, options) => {
+    bodies.push(new URLSearchParams(String(options?.body)));
+    return Response.json({ token_type: "Bearer", access_token: "vendor-access-" + random(), expires_in: 3600,
+      refresh_token: "vendor-refresh-" + random() });
+  };
+  const now = () => 1_000;
+  const extended = new Provider({ ...config.provider, userPrefix: "vendor", appVersion: "1234" }, now, transport);
+  await extended.refresh((await extended.signIn(account.email, account.password)).refresh);
+  const [signIn, renewal] = bodies;
+  assert.equal(signIn!.get("grant_type"), "password");
+  assert.equal(signIn!.get("user_prefix"), "vendor");
+  assert.equal(signIn!.get("app_version"), "1234");
+  assert.equal(signIn!.get("client_secret"), config.provider.clientSecret);
+  assert.equal(renewal!.get("grant_type"), "refresh_token");
+  assert.equal(renewal!.get("app_version"), "1234");
+  assert(!renewal!.has("user_prefix"));
+
+  bodies.length = 0;
+  for (const settings of [config.provider, { ...config.provider, userPrefix: "", appVersion: "" }]) {
+    const plain = new Provider(settings, now, transport);
+    await plain.refresh((await plain.signIn(account.email, account.password)).refresh);
+  }
+  assert.equal(bodies.length, 4);
+  for (const body of bodies) assert(!body.has("user_prefix") && !body.has("app_version"));
+
+  for (const value of [" ", "a&b=c", "x".repeat(65), 7])
+    assert.throws(() => new Provider({ ...config.provider, appVersion: value as string }, now, transport),
+      /Invalid provider form field/);
+});
+
+test("Netatmo-style token responses yield a grant; unusable ones fail and log no values", async t => {
+  const warnings: string[] = [];
+  t.mock.method(console, "warn", (...args: unknown[]) => { warnings.push(args.join(" ")); });
+  let reply = () => Response.json({});
+  const provider = new Provider(config.provider, () => 1_000, async () => reply());
+  const access = "vendor-access-" + random(), refresh = "vendor-refresh-" + random();
+
+  // Netatmo omits token_type, returns scope as an array and sends both lifetime names.
+  reply = () => Response.json({ access_token: access, refresh_token: refresh, scope: [config.provider.scope],
+    expires_in: 10800, expire_in: 10800 });
+  assert.deepEqual(await provider.signIn(account.email, account.password), { access, refresh, expires: 11_800 });
+  // Only expire_in, as a string; a renewal without a refresh token keeps the previous one.
+  reply = () => Response.json({ access_token: access, token_type: "bearer", expire_in: "600" });
+  assert.deepEqual(await provider.refresh(refresh), { access, refresh, expires: 1_600 });
+  assert.equal(warnings.length, 0);
+
+  const unusable: [Record<string, unknown>, string][] = [
+    [{ access_token: access, refresh_token: refresh, expires_in: 60, token_type: "MAC" }, "token_type"],
+    [{ refresh_token: refresh, expires_in: 60 }, "access_token"],
+    [{ access_token: access, refresh_token: refresh, expires_in: "soon" }, "expires_in"],
+    [{ access_token: access, refresh_token: refresh, expires_in: 0 }, "expires_in"],
+    [{ access_token: access, expires_in: 60 }, "refresh_token"],
+    [{ access_token: access, refresh_token: refresh, expires_in: 60, scope: ["write"] }, "scope"],
+    [{ access_token: access, refresh_token: refresh, expires_in: 60, scope: [7] }, "scope"],
+  ];
+  for (const [body, reason] of unusable) {
+    reply = () => Response.json(body);
+    await assert.rejects(provider.signIn(account.email, account.password),
+      (error: unknown) => error instanceof UnusableGrant && error.reason === reason);
+  }
+  // An unusable renewal ends the link.
+  reply = () => Response.json({ access_token: access, expires_in: 60, token_type: "MAC" });
+  await assert.rejects(provider.refresh(refresh), Relink);
+  // invalid_grant means wrong credentials or a revoked grant, and is not logged.
+  reply = () => Response.json({ error: "invalid_grant", error_description: "confidential" }, { status: 400 });
+  await assert.rejects(provider.signIn(account.email, account.password), SignInRejected);
+  await assert.rejects(provider.refresh(refresh), Relink);
+  // Other OAuth errors and unreadable bodies are temporary, even on renewal.
+  reply = () => Response.json({ error: "invalid_client", error_description: "confidential" }, { status: 400 });
+  await assert.rejects(provider.refresh(refresh), (error: unknown) => !(error instanceof Relink));
+  reply = () => new Response("<html>maintenance</html>", { status: 200 });
+  await assert.rejects(provider.refresh(refresh), (error: unknown) => !(error instanceof Relink));
+
+  assert.equal(warnings.length, unusable.length + 3);
+  const log = warnings.join("\n");
+  for (const secret of [access, refresh, account.email, account.password, "confidential", "maintenance"])
+    assert(!log.includes(secret));
+  assert.match(log, /"reason":"scope".*"scope":\["write"\]/);
+  assert.match(log, /"access_token":"string"/);
+  assert.match(log, /"status":400,"reason":"response".*"error":"invalid_client"/);
+  assert.match(log, /"body":"unreadable"/);
 });
 
 test("unlink while provider is refreshing cannot restore the link", async () => {
