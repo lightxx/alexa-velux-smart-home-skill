@@ -7,7 +7,14 @@ export type ProviderConfig = {
   clientId: string;
   clientSecret: string;
   scope: string;
+  // Optional provider-specific form fields; omitted when unset or empty.
+  // VELUX ACTIVE accounts on the Netatmo token endpoint sign in with a
+  // user_prefix and identify the app release with app_version on every grant.
+  userPrefix?: string;
+  appVersion?: string;
 };
+
+const FIELD = /^[A-Za-z0-9._-]{1,64}$/;
 
 export function https(value: string) {
   const url = new URL(value);
@@ -26,6 +33,9 @@ export class Provider {
   constructor(private config: ProviderConfig, private now: Clock, private transport: typeof fetch = fetch) {
     for (const url of [config.issuer, config.token]) https(url);
     if (!config.clientId || !config.clientSecret || !config.scope.trim()) throw new Error("Incomplete provider configuration");
+    for (const value of [config.userPrefix, config.appVersion])
+      if (value !== undefined && value !== "" && (typeof value !== "string" || !FIELD.test(value)))
+        throw new Error("Invalid provider form field");
     this.server = { issuer: config.issuer, token_endpoint: config.token };
     this.client = { client_id: config.clientId };
     this.auth = oauth.ClientSecretPost(config.clientSecret);
@@ -33,6 +43,11 @@ export class Provider {
 
   private options() {
     return { [oauth.customFetch]: this.transport, signal: AbortSignal.timeout(4000) };
+  }
+
+  // Fields sent with every grant, sign-in and refresh alike.
+  private common(): Record<string, string> {
+    return this.config.appVersion ? { app_version: this.config.appVersion } : {};
   }
 
   private tokens(result: oauth.TokenEndpointResponse, previous?: string): ProviderTokens {
@@ -50,7 +65,9 @@ export class Provider {
     try {
       const response = await oauth.genericTokenEndpointRequest(
         this.server, this.client, this.auth, "password",
-        { username, password, scope: this.config.scope }, this.options(),
+        { username, password, scope: this.config.scope,
+          ...(this.config.userPrefix ? { user_prefix: this.config.userPrefix } : {}), ...this.common() },
+        this.options(),
       );
       return this.tokens(await oauth.processGenericTokenEndpointResponse(this.server, this.client, response));
     } catch (error) {
@@ -66,7 +83,8 @@ export class Provider {
   async refresh(previous: string) {
     try {
       const response = await oauth.refreshTokenGrantRequest(
-        this.server, this.client, this.auth, previous, this.options(),
+        this.server, this.client, this.auth, previous,
+        { ...this.options(), additionalParameters: this.common() },
       );
       return this.tokens(await oauth.processRefreshTokenResponse(this.server, this.client, response), previous);
     } catch (error) {

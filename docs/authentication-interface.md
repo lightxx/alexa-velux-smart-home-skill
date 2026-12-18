@@ -87,6 +87,9 @@ review flow or a mix of hosted consent and private pairing.
 The current client uses `client_secret_post` at the provider token endpoint for
 both the `password` and `refresh_token` grants. It applies a four-second
 timeout to each request. The [test provider](../test/fixture.ts) simulates both.
+If configured, `provider.userPrefix` is sent as `user_prefix` with the
+`password` grant, and `provider.appVersion` as `app_version` with both grants.
+VELUX ACTIVE accounts on the Netatmo token endpoint expect both fields.
 
 | Provider response | How the client uses it |
 | --- | --- |
@@ -164,7 +167,9 @@ private configuration.
     "token": "",
     "clientId": "",
     "clientSecret": "",
-    "scope": ""
+    "scope": "",
+    "userPrefix": "",
+    "appVersion": ""
   }
 }
 ```
@@ -177,6 +182,9 @@ private configuration.
   client ID and secret. Set `provider.scope` to the space-separated permissions
   needed to read the account's homes. Alexa's `devices` scope is independent of
   those permissions.
+- `provider.userPrefix` and `provider.appVersion` are optional. Leave them empty
+  or omit them for a provider that does not need them. When set, each may contain
+  up to 64 letters, digits and `._-`.
 - The standard handler caches its configured service for five minutes. Missing
   configuration returns HTTP 503 or a generic Alexa error.
 

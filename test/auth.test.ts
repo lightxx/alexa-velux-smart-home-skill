@@ -13,6 +13,7 @@ import { DevelopmentPairing } from "../src/pairing.js";
 import { DEVICE_NOTICE, Linking } from "../src/http.js";
 import { discover, gateways } from "../src/development.js";
 import { inventory } from "../src/inventory.js";
+import { Provider } from "../src/provider.js";
 
 const { store, close } = await testStore();
 after(close);
@@ -368,6 +369,38 @@ test("permanent rejection unlinks, explicit service outage keeps the grant", asy
   stats.error = "invalid_grant";
   await assert.rejects(broker.withAccess(access_token, inspect), InvalidGrant);
   await assert.rejects(broker.renew(pair.refresh_token), InvalidGrant);
+});
+
+test("provider-specific form fields reach the token endpoint only when configured", async () => {
+  const bodies: URLSearchParams[] = [];
+  const transport: typeof fetch = async (_target, options) => {
+    bodies.push(new URLSearchParams(String(options?.body)));
+    return Response.json({ token_type: "Bearer", access_token: "vendor-access-" + random(), expires_in: 3600,
+      refresh_token: "vendor-refresh-" + random() });
+  };
+  const now = () => 1_000;
+  const extended = new Provider({ ...config.provider, userPrefix: "vendor", appVersion: "1234" }, now, transport);
+  await extended.refresh((await extended.signIn(account.email, account.password)).refresh);
+  const [signIn, renewal] = bodies;
+  assert.equal(signIn!.get("grant_type"), "password");
+  assert.equal(signIn!.get("user_prefix"), "vendor");
+  assert.equal(signIn!.get("app_version"), "1234");
+  assert.equal(signIn!.get("client_secret"), config.provider.clientSecret);
+  assert.equal(renewal!.get("grant_type"), "refresh_token");
+  assert.equal(renewal!.get("app_version"), "1234");
+  assert(!renewal!.has("user_prefix"));
+
+  bodies.length = 0;
+  for (const settings of [config.provider, { ...config.provider, userPrefix: "", appVersion: "" }]) {
+    const plain = new Provider(settings, now, transport);
+    await plain.refresh((await plain.signIn(account.email, account.password)).refresh);
+  }
+  assert.equal(bodies.length, 4);
+  for (const body of bodies) assert(!body.has("user_prefix") && !body.has("app_version"));
+
+  for (const value of [" ", "a&b=c", "x".repeat(65), 7])
+    assert.throws(() => new Provider({ ...config.provider, appVersion: value as string }, now, transport),
+      /Invalid provider form field/);
 });
 
 test("unlink while provider is refreshing cannot restore the link", async () => {
