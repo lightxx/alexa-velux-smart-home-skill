@@ -1,7 +1,9 @@
 <div class="notice">
-  <input id="notice" type="checkbox" name="notice" value="{{noticeVersion}}" required autocomplete="off">
+  <input id="notice" type="checkbox" name="notice" value="{{noticeVersion}}" required autocomplete="off"
+         aria-labelledby="notice-text disclaimer-link">
   <div>
-    <label for="notice">{{t.notice}}</label>
-    <a href="https://www.velux.at/rechtliche-informationen/active-nutzungsbedingungen" rel="noreferrer">{{t.terms}}</a>
+    <label id="notice-text" for="notice">{{t.notice}}</label>
+    <a id="disclaimer-link" href="#disclaimer">{{t.disclaimerAck}}</a>
+    <a class="terms" href="https://www.velux.at/rechtliche-informationen/active-nutzungsbedingungen" rel="noreferrer">{{t.terms}}</a>
   </div>
 </div>

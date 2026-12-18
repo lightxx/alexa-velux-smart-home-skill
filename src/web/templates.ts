@@ -5,5 +5,6 @@ export { default as home } from "./home.html";
 export { default as invite } from "./invite.html";
 export { default as signIn } from "./sign-in.html";
 export { default as notice } from "./notice.html";
+export { default as disclaimer } from "./disclaimer.html";
 export { default as review } from "./review.html";
 export { default as unavailable } from "./unavailable.html";

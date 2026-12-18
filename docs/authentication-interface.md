@@ -202,9 +202,12 @@ private configuration.
    own `authorization_code` exchange keeps its PKCE challenge. The service binds
    the ten-minute flow to the secure, HTTP-only `__Host-link` cookie.
 2. **Enter credentials or cancel.** The [setup form](../src/web/sign-in.html)
-   starts with an unchecked acknowledgment and a link to
-   [section 13.2 of the Austrian VELUX ACTIVE terms](https://www.velux.at/rechtliche-informationen/active-nutzungsbedingungen),
-   plus VELUX email and password fields. **Anmelden** requires the current
+   includes VELUX email and password fields and the same unchecked acknowledgment
+   as the invitation form. It covers the device lookup and the developer’s
+   [disclaimer](../src/web/disclaimer.html). The link to the disclaimer stays
+   on the page and leaves the checkbox unchanged. A separate link opens
+   [section 13.2 of the Austrian VELUX ACTIVE terms](https://www.velux.at/rechtliche-informationen/active-nutzungsbedingungen).
+   **Anmelden** requires the current
    notice. The server validates the origin, browser cookie, state and exact form
    fields, then signs in to the provider's token endpoint with the credentials.
    **Abbrechen** works without entering credentials and returns `access_denied`

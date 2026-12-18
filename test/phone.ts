@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test, type TestContext } from "node:test";
-import { chromium } from "playwright-core";
+import { chromium, type Page } from "playwright-core";
 import { account, config, fixture, origin, redirect } from "./fixture.js";
 import { MemoryStore } from "./local.js";
 import { Linking } from "../src/http.js";
@@ -15,6 +15,29 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
+
+async function checkDisclaimer(page: Page, english: boolean) {
+  const acknowledgment = english ? "I've read and understood the disclaimer below."
+    : "Ich habe den unten stehenden Hinweis gelesen und verstanden.";
+  const checkbox = page.getByRole("checkbox", { name: acknowledgment });
+  const checked = await checkbox.isChecked();
+  const url = new URL(page.url());
+  const link = page.getByRole("link", { name: acknowledgment, exact: true });
+  await link.click();
+  url.hash = "disclaimer";
+  assert.equal(page.url(), url.href);
+  const section = page.getByRole("region", { name: english ? "Disclaimer" : "Persönlicher Hinweis" });
+  assert(await section.evaluate(el => {
+    const top = el.getBoundingClientRect().top;
+    return window.scrollY > 0 && top >= 0 && top < window.innerHeight;
+  }));
+  assert.match(await section.innerText(), english ? /free of charge/ : /immer kostenlos/);
+  assert.equal(await section.getByRole("link", { name: "t-h@t-h.cc" }).getAttribute("href"), "mailto:t-h@t-h.cc");
+  assert.equal(await checkbox.isChecked(), checked);
+  await section.locator('a[href="#notice"]').click();
+  assert(await checkbox.evaluate(el => document.activeElement === el));
+  assert.equal(await checkbox.isChecked(), checked);
+}
 
 // A real browser generates POST headers, enforces CSP and manages the secure cookie.
 // Route the synthetic site in process and stop at the Alexa redirect.
@@ -71,6 +94,9 @@ test("mobile form keeps its origin and shows the consent action before a long de
   assert(await notice.evaluate(el => el.matches(":invalid")));
   await page.locator('label[for="notice"]').click();
   assert(await notice.isChecked());
+  await checkDisclaimer(page, false);
+  assert.equal(await page.getByLabel("Einmaliger Testcode").inputValue(), digits);
+  assert.deepEqual(posts, []);
   await submit("0000000000000000");
   assert.deepEqual(posts, [origin]);
   await page.getByRole("alert").waitFor();
@@ -204,6 +230,9 @@ async function hostedSetup(t: TestContext, locale: "de-AT" | "en-US") {
   await capture("1-acceptance");
   await page.getByLabel(labels.email).fill(account.email);
   await page.getByLabel(labels.password).fill(account.password);
+  await checkDisclaimer(page, en);
+  assert.equal(await page.getByLabel(labels.email).inputValue(), account.email);
+  assert.equal(await page.getByLabel(labels.password).inputValue(), account.password);
   const submit = page.getByRole("button", { name: labels.submit });
   await submit.click();
   // The acknowledgment is still required, so nothing is submitted and no device is read yet.
