@@ -81,7 +81,7 @@ async function linked(approved = true) {
     payload: { scope } });
   assert("endpoints" in event.payload);
   const endpoints = event.payload.endpoints;
-  assert.equal(endpoints.length, 2);
+  assert.equal(endpoints.length, approved ? 5 : 2);
   assert.doesNotMatch(JSON.stringify(endpoints), /private-|vendor-|bridge|shutterId/);
   const device = endpoints.find(e => e.friendlyName === "West")!;
   const endpoint = { scope, endpointId: device.endpointId };
@@ -91,7 +91,13 @@ async function linked(approved = true) {
       messageId: random(), payloadVersion: "3", correlationToken: "test-correlation" },
     payload, endpoint,
   });
-  return { api, tokens, stats, device, endpoint, broker, send: routes.control, report: () => request("ReportState"),
+  const stop = (name: string) => ({
+    header: { namespace: "Alexa.SceneController", name: "Activate", payloadVersion: "3",
+      messageId: random(), correlationToken: "stop-correlation" },
+    endpoint: { scope, endpointId: endpoints.find(e => e.friendlyName === name)?.endpointId ?? name }, payload: {},
+  });
+  return { api, tokens, stats, device, endpoint, broker, endpoints, stop, activate: routes.activate,
+    send: routes.control, report: () => request("ReportState"),
     set: (rangeValue: number) => request("SetRangeValue", { rangeValue }),
     adjust: (rangeValueDelta: number) => request("AdjustRangeValue", { rangeValueDelta, rangeValueDeltaDefault: false }) };
 }
@@ -281,4 +287,116 @@ test("unlink while reading status cancels movement", async () => {
   api.onRead = () => broker.revoke(tokens.refresh_token);
   error(await send(set(99)), "INVALID_AUTHORIZATION_CREDENTIAL");
   assert.deepEqual(api.writes, []);
+});
+
+test("single and group stop freeze only the addressed moving shutters, including a busy motor", async () => {
+  const { api, activate, endpoints, stop, send, report } = await linked();
+  const stops = endpoints.filter(e => e.endpointId.startsWith("stop-"));
+  assert.deepEqual(stops.map(e => e.friendlyName).sort(), ["Stop East", "Stop West", "Stop shutters"]);
+  for (const e of stops) {
+    assert.deepEqual(e.displayCategories, ["SCENE_TRIGGER"]);
+    assert(e.capabilities.some(c => c.interface === "Alexa.SceneController" && "supportsDeactivation" in c && c.supportsDeactivation === false));
+  }
+  const moving = [
+    { ...west, current_position: 20, target_position: 100, busy: true },
+    { ...east, current_position: 75, target_position: 0, busy: true },
+    { ...roof, current_position: 10, target_position: 100, busy: true },
+  ];
+  api.status = { status: "ok", body: { home: { id: home.id, modules: [...moving, { ...gateway, locked: true }] } } };
+  const advance = () => {
+    for (const m of moving) m.current_position += 5 * Math.sign(m.target_position - m.current_position);
+  };
+  api.onWrite = async () => {
+    const { home: write } = api.writes.at(-1) as { home: { id: string; modules: { id: string }[] } };
+    for (const m of moving) if (write.modules.some(t => t.id === m.id)) m.target_position = m.current_position;
+    return Response.json({ status: "ok" });
+  };
+  api.modules.reverse();
+  advance();
+  const single = stop("Stop West");
+  const reply = await activate(single);
+  assert.equal(reply.event.header.name, "ActivationStarted");
+  assert.equal(reply.event.header.correlationToken, "stop-correlation");
+  assert.deepEqual((await activate(single)).event.payload, reply.event.payload);
+  assert.doesNotMatch(JSON.stringify(reply), /private-|vendor-|scope|BearerToken/);
+  const halt = ({ id }: { id: string }) => ({ id, bridge: gateway.id, target_position: -1 });
+  assert.deepEqual(api.writes, [{ home: { id: home.id, modules: [halt(west)] } }]);
+  advance();
+  assert.deepEqual(moving.map(m => m.current_position), [25, 65, 20]);
+  check(await send(report()), "StateReport", 25);
+  moving[0]!.target_position = 0;
+  advance();
+  const group = stop("Stop shutters");
+  const result = await activate(group);
+  assert.equal(result.event.header.name, "ActivationStarted");
+  advance();
+  assert.deepEqual(moving.map(m => m.current_position), [20, 60, 30]);
+  assert.deepEqual((await activate(group)).event.payload, result.event.payload);
+  assert.equal(api.writes.length, 2);
+  const batch = api.writes[1] as { home: { modules: { id: string }[] } };
+  batch.home.modules.sort((a, b) => a.id.localeCompare(b.id));
+  assert.deepEqual(batch, { home: { id: home.id, modules: [halt(east), halt(west)] } });
+});
+
+test("stop rejects unapproved, misrouted, malformed and stale requests including unlink during status", async () => {
+  const { api, stop, activate, endpoint, broker, tokens } = await linked();
+  const old = await linked(false);
+  const other = await linked();
+  const single = stop("Stop West");
+  const group = stop("Stop shutters");
+  const denied = async (request: Directive, reason: string) => {
+    const { event } = await activate(request);
+    assert("type" in event.payload && event.payload.type === reason);
+  };
+  for (const request of [{ ...single, payload: { rangeValue: -1 } },
+    { ...single, header: { ...single.header, name: "Deactivate" } },
+    { ...group, header: { ...group.header, instance: "Blind.Lift" } }]) await denied(request, "INVALID_DIRECTIVE");
+  await denied({ ...single, endpoint }, "NO_SUCH_ENDPOINT");
+  await denied(stop(other.stop("Stop West").endpoint.endpointId), "NO_SUCH_ENDPOINT");
+  assert.equal((await old.activate(old.stop(group.endpoint.endpointId))).event.header.name, "ErrorResponse");
+  assert.equal(old.api.writes.length, 0);
+  for (const modules of [[gateway, east, roof], [gateway, east, { ...west, velux_type: "window" }],
+    [gateway, east, west, { ...west, id: "new" }], [gateway, west, east, east]]) {
+    api.modules = modules;
+    await denied(single, "NO_SUCH_ENDPOINT");
+    await denied(group, "NO_SUCH_ENDPOINT");
+  }
+  assert.equal(api.reads, 0);
+  api.modules = home.modules;
+  api.onRead = () => broker.revoke(tokens.refresh_token);
+  await denied(group, "INVALID_AUTHORIZATION_CREDENTIAL");
+  assert.deepEqual(api.writes, []);
+});
+
+test("stop rejects unsafe motors, reports partial failure and never resends an ambiguous write", async () => {
+  const { api, stop, activate } = await linked();
+  for (const issue of [{ locked: true }, { calibrating: true }, { reachable: false }, { bridge: "wrong" }]) {
+    api.status = { status: "ok", body: { home: { id: home.id, modules: [
+      gateway, { ...west, current_position: 25 }, { ...east, current_position: 75, ...issue },
+    ] } } };
+    assert.equal((await activate(stop("Stop shutters"))).event.header.name, "ErrorResponse");
+  }
+  assert.deepEqual(api.writes, []);
+  api.status = undefined;
+  api.onWrite = async () => Response.json({ status: "ok", body: { home: { modules: [{ errors: [{ code: 10 }] }] } } });
+  const group = stop("Stop shutters");
+  for (let i = 0; i < 2; i++) assert.equal((await activate(group)).event.header.name, "ErrorResponse");
+  assert.equal(api.writes.length, 1);
+});
+
+test("a pending group stop excludes simultaneous individual writes and releases every motor", async () => {
+  const { api, stop, activate, send, set } = await linked();
+  let notify!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => { notify = resolve; });
+  const finish = new Promise<void>(resolve => { release = resolve; });
+  api.onWrite = async () => { notify(); await finish; return Response.json({ status: "ok" }); };
+  const group = activate(stop("Stop shutters"));
+  await started;
+  try {
+    error(await send(set(80)), "ENDPOINT_BUSY");
+    assert.equal((await activate(stop("Stop East"))).event.header.name, "ErrorResponse");
+  } finally { release(); }
+  assert.equal((await group).event.header.name, "ActivationStarted");
+  check(await send(set(80)), "Response", 80);
+  assert.equal(api.writes.length, 2);
 });

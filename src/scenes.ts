@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { Broker, InvalidGrant } from "./broker.js";
 import type { Directive } from "./discovery.js";
-import { endpointSeed } from "./endpoint-identity.js";
+import { endpointSeed, endpointSeeds } from "./endpoint-identity.js";
+import { shutterSet } from "./inventory.js";
+import { ShutterUnavailable, type ShutterClient, type ShutterTarget } from "./shutter-api.js";
+import { releaseMotors, reserveMotors } from "./shutter-control.js";
+import { stopPlans } from "./shutter-stops.js";
 import { hash, row } from "./store.js";
 import type { DeviceDirectory, DirectoryEntry } from "./velux-directory.js";
 import { sceneNames, type Language } from "./web/i18n.js";
@@ -68,11 +72,12 @@ export function sceneError({ header, endpoint }: Directive, type: string) {
   } };
 }
 
-export async function activate(directive: Directive, broker: Broker, directory: DeviceDirectory, send?: SceneSender) {
+export async function activate(directive: Directive, broker: Broker, directory: DeviceDirectory, send?: SceneSender,
+                               shutters?: ShutterClient) {
   const { header, endpoint, payload } = directive;
   const { endpointId, scope } = endpoint ?? {};
   const fail = (type: string) => sceneError(directive, type);
-  if (header?.namespace !== controller || header.name !== "Activate" || header.payloadVersion !== "3" ||
+  if (header?.namespace !== controller || header.name !== "Activate" || header.payloadVersion !== "3" || header.instance !== undefined ||
       typeof header.messageId !== "string" || !header.messageId || typeof header.correlationToken !== "string" ||
       !header.correlationToken || typeof endpointId !== "string" || !endpointId || !payload ||
       typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).length)
@@ -91,33 +96,64 @@ export async function activate(directive: Directive, broker: Broker, directory: 
   });
   const deadline = AbortSignal.timeout(6500);
   try {
-    return await broker.withAccess(scope.token, async (link, access, _language, approved) => {
-      if (!send || !approved || !/^scene-[\w-]{43}$/.test(endpointId)) return fail("NO_SUCH_ENDPOINT");
-      const target = sceneTarget(await directory(access));
-      if (!target || target.fingerprint !== approved) return fail("NO_SUCH_ENDPOINT");
-      const seed = await endpointSeed(broker.store, target.identity, link);
-      const scenario = scenarios.find(name => sceneId(seed, approved, name) === endpointId);
-      if (!scenario) return fail("NO_SUCH_ENDPOINT");
+    return await broker.withAccess(scope.token, async (link, access, _language, approved, motors) => {
+      let targets: ShutterTarget[] = [];
+      let execute: () => Promise<void>;
+      if (shutters && motors && /^stop-[\w-]{43}$/.test(endpointId)) {
+        const entries = await directory(access, deadline);
+        if (shutterSet(entries) !== motors) return fail("NO_SUCH_ENDPOINT");
+        const seeds = await endpointSeeds(broker.store, link, entries);
+        const plan = stopPlans(seeds, entries, motors).find(p => p.endpointId === endpointId);
+        if (!plan) return fail("NO_SUCH_ENDPOINT");
+        targets = plan.targets;
+        execute = () => shutters.stop(access, targets, deadline);
+      } else {
+        if (!send || !approved || !/^scene-[\w-]{43}$/.test(endpointId)) return fail("NO_SUCH_ENDPOINT");
+        const target = sceneTarget(await directory(access, deadline));
+        if (!target || target.fingerprint !== approved) return fail("NO_SUCH_ENDPOINT");
+        const seed = await endpointSeed(broker.store, target.identity, link);
+        const scenario = scenarios.find(name => sceneId(seed, approved, name) === endpointId);
+        if (!scenario) return fail("NO_SUCH_ENDPOINT");
+        execute = () => send(access, target, scenario, deadline);
+      }
       // Suppress retries of the same directive, including when a network
       // failure leaves us unsure whether VELUX accepted the command.
       const key = hash(JSON.stringify([link, endpointId, messageId]));
       const pending = row("activation", key, broker.now() + 300, {});
-      if (!await broker.store.commit({ after: pending })) {
+      const locks = targets.length ? await reserveMotors(broker, targets, pending)
+        : await broker.store.commit({ after: pending }) ? [] : undefined;
+      if (!locks) {
         const previous = await broker.store.read("activation", key);
+        if (targets.length && !previous?.data.acceptedAt) return fail("ENDPOINT_BUSY");
         return previous?.data.acceptedAt ? started(previous.data.acceptedAt) : fail("INTERNAL_ERROR");
       }
-      // An unlink during the directory read must cancel the pending action.
-      await broker.read("link", link);
-      deadline.throwIfAborted();
-      await send(access, target, scenario, deadline);
-      console.info("hosted.scene", "accepted");
-      const acceptedAt = new Date().toISOString();
-      await broker.store.commit({ before: pending, after: row("activation", key, pending.expiresAt, { acceptedAt }) })
-        .catch(() => console.warn("hosted.scene.receipt.failed"));
-      return started(acceptedAt);
+      try {
+        if (targets.length) {
+          const position = await shutters!.readHome(access, targets[0]!.homeId, deadline);
+          for (const target of targets) {
+            const state = position(target);
+            // A moving motor can be busy. Never interrupt calibration or a lock transition.
+            if (state.locked) return fail("ENDPOINT_UNREACHABLE");
+            if (state.calibrating) return fail("ENDPOINT_BUSY");
+          }
+        }
+        await broker.read("link", link);
+        await broker.read("access", hash(scope.token!));
+        deadline.throwIfAborted();
+        if (locks.some(lock => lock.expiresAt <= broker.now())) return fail("ENDPOINT_BUSY");
+        await execute();
+        console.info(targets.length ? "hosted.stop" : "hosted.scene", "accepted");
+        const acceptedAt = new Date().toISOString();
+        await broker.store.commit({ before: pending, after: row("activation", key, pending.expiresAt, { acceptedAt }) })
+          .catch(() => console.warn("hosted.scene.receipt.failed"));
+        return started(acceptedAt);
+      } finally {
+        if (locks.length) await releaseMotors(broker, locks);
+      }
     });
   } catch (error) {
-    const type = error instanceof InvalidGrant ? "INVALID_AUTHORIZATION_CREDENTIAL" : "INTERNAL_ERROR";
+    const type = error instanceof InvalidGrant ? "INVALID_AUTHORIZATION_CREDENTIAL" :
+      error instanceof ShutterUnavailable || deadline.aborted ? "ENDPOINT_UNREACHABLE" : "INTERNAL_ERROR";
     console.info("hosted.scene", type);
     return fail(type);
   }

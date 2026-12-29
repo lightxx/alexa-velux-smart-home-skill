@@ -22,7 +22,7 @@ async function forbidden(): Promise<never> {
 }
 function setup(key: string | undefined, now = nowSeconds) {
   const adapter = simulation(key, now, store, { signIn: forbidden, refresh: forbidden }, forbidden);
-  return { ...adapter, shutter: adapter.shutters({ readHome: forbidden, set: forbidden }), scene: adapter.scenes(forbidden) };
+  return { ...adapter, shutter: adapter.shutters({ readHome: forbidden, set: forbidden, stop: forbidden }), scene: adapter.scenes(forbidden) };
 }
 after(() => assert.equal(upstreamCalls, 0));
 
@@ -39,6 +39,7 @@ test("simulation is opt-in and reserved credentials and stale grants never reach
     await assert.rejects(off.directory(grant.access), InvalidGrant);
     await assert.rejects(off.shutter.readHome(grant.access, scene.homeId, signal), InvalidGrant);
     await assert.rejects(off.shutter.set(grant.access, target, 45, signal), InvalidGrant);
+    await assert.rejects(off.shutter.stop(grant.access, [target], signal), InvalidGrant);
     await assert.rejects(off.scene(grant.access, scene, "bedtime", signal), InvalidGrant);
   }
   await assert.rejects(active.provider.signIn(reviewEmail, "wrong"), SignInRejected);
@@ -49,6 +50,7 @@ test("simulation is opt-in and reserved credentials and stale grants never reach
   await assert.rejects(active.provider.refresh(grant.access), Relink);
   await assert.rejects(active.shutter.set(grant.access, { ...target, motorId: "foreign" }, 70, signal));
   await assert.rejects(active.shutter.set(grant.access, target, -1, signal));
+  await assert.rejects(active.shutter.stop(grant.access, [{ ...target, motorId: "foreign" }], signal), InvalidGrant);
   await assert.rejects(active.scene(grant.access, { ...scene, gatewayId: "foreign" }, "wake_up", signal));
 });
 
@@ -68,16 +70,18 @@ test("normal users keep the same sign-in, refresh, inventory, motor and scene ad
     async readHome(access) {
       assert.equal(access, stats.access);
       calls.push("read");
-      return () => ({ value: 32, target: 32, busy: false, locked: false });
+      return () => ({ value: 32, target: 32, busy: false, locked: false, calibrating: false });
     },
     async set(access) { assert.equal(access, stats.access); calls.push("set"); },
+    async stop(access) { assert.equal(access, stats.access); calls.push("stop"); },
   });
   const target = { homeId: "real", bridgeId: "hub", motorId: "shutter" };
   assert.equal((await client.readHome(renewed.access, "real", signal))(target).value, 32);
   await client.set(renewed.access, target, 18, signal);
+  await client.stop(renewed.access, [target], signal);
   await adapter.scenes(async access => { assert.equal(access, stats.access); calls.push("scene"); })(
     renewed.access, { homeId: "real", gatewayId: "hub", fingerprint: "", identity: "", timezone: "UTC" }, "wake_up", signal);
-  assert.deepEqual(calls, ["directory", "read", "set", "scene"]);
+  assert.deepEqual(calls, ["directory", "read", "set", "stop", "scene"]);
 });
 
 test("positions survive cold starts and renewal, isolate links, serialize writes and expire", async () => {
@@ -129,7 +133,17 @@ test("simulated grants pass normal discovery, permission checks, renewal and rev
     const result = await discover(first.access_token);
     const payload = result.event.payload;
     assert("endpoints" in payload);
-    assert.equal(payload.endpoints.length, scenes ? 5 : 3);
+    assert.equal(payload.endpoints.length, 3 + (scenes ? 2 : 0) + (controls ? 4 : 0));
+    const stops = payload.endpoints.filter(e => e.endpointId.startsWith("stop-"));
+    assert.equal(stops.length, controls ? 4 : 0);
+    for (const { endpointId } of stops) {
+      const reply = await routes.activate({
+        header: { namespace: "Alexa.SceneController", name: "Activate", payloadVersion: "3",
+          messageId: random(), correlationToken: "test" }, payload: {},
+        endpoint: { endpointId, scope: { type: "BearerToken", token: first.access_token } },
+      });
+      assert.equal(reply.event.header.name, "ActivationStarted");
+    }
     assert.equal(payload.endpoints.filter(e => e.capabilities.some(c => c.interface === "Alexa.RangeController")).length, controls ? 3 : 0);
     assert.doesNotMatch(JSON.stringify(payload), /simulation:|shutters.example|simulation-gateway/);
     time += 3601;

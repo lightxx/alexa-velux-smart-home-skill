@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { parseHomesData, projectInventory } from "../src/inventory.js";
+import { parseHomesData, projectInventory, shutterSet } from "../src/inventory.js";
+import { stopEndpoints, stopPlans } from "../src/shutter-stops.js";
 import { hostedEndpoints } from "../src/shutters.js";
 
 const gateway = { type: "NXG", id: "private-hub" };
@@ -16,6 +17,34 @@ const seeds = (seed: string) => {
   assert(hub.kind === "Gateway" && hub.identity);
   return new Map([[hub.identity, seed]]);
 };
+
+test("stop scenes disambiguate names, retain identity across renames and never span homes", () => {
+  const entries = directory(shutter("private-a", "West"), shutter("private-b", "Stop West"),
+    shutter("private-c", "Shutters"));
+  const keys = seeds("link"), grant = shutterSet(entries);
+  const plans = stopPlans(keys, entries, grant);
+  assert.equal(plans.length, 4);
+  const devices = hostedEndpoints(keys, entries, "en", [], grant);
+  const stops = stopEndpoints(plans, "en", devices, []);
+  const german = stopEndpoints(plans, "de", devices, []);
+  assert.equal(new Set([...devices, ...stops].map(d => d.friendlyName.toLowerCase())).size, 7);
+  assert(german.some(s => s.friendlyName === "Stopp Rollläden"));
+  assert(german.some(s => s.friendlyName === "Stopp West"));
+  assert.deepEqual(stops.map(s => s.endpointId), german.map(s => s.endpointId));
+  assert.doesNotMatch(JSON.stringify(stops), /private-|target_position|motorId/);
+  assert.deepEqual(stopPlans(keys, entries.map(e => ({ ...e, name: "Renamed" })).reverse(), grant), plans);
+  const other = parseHomesData({ body: { homes: [
+    { id: "another", modules: [{ ...gateway, id: "extra" }, shutter("elsewhere", "Elsewhere")] },
+  ] } });
+  const hub = other[0]!;
+  assert(hub.kind === "Gateway" && hub.identity);
+  keys.set(hub.identity, "other");
+  const both = [...entries, ...other];
+  assert.deepEqual(stopPlans(keys, both, grant), []);
+  const separate = stopPlans(keys, both, shutterSet(both));
+  assert.equal(separate.length, 4);
+  assert(separate.every(plan => plan.targets.length === 1));
+});
 
 test("hosted discovery excludes gateways and includes only explicitly typed shutters", () => {
   const entries = directory(shutter("private-a", "Süd-West"), shutter("private-a", "Duplicate"),

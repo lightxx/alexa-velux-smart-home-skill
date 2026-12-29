@@ -52,12 +52,20 @@ function success(request: Directive, name: "Response" | "StateReport", value: nu
 
 // Serialize overlapping read/modify/write requests, including requests from
 // different links to the same motor. DynamoDB TTL deletion can lag expiry.
-async function reserve(broker: Broker, target: ShutterTarget, pending: Row<"movement">) {
-  const key = hash(JSON.stringify([target.homeId, target.motorId]));
-  const prior = await broker.store.read("motorLock", key);
-  if (prior && prior.expiresAt > broker.now()) return;
-  const lock = row("motorLock", key, broker.now() + 10, {});
-  if (await broker.store.commit({ after: pending }, prior ? { before: prior, after: lock } : { after: lock })) return lock;
+export async function reserveMotors(broker: Broker, targets: readonly ShutterTarget[],
+                                    pending: Row<"movement"> | Row<"activation">) {
+  const keys = targets.map(t => hash(JSON.stringify([t.homeId, t.motorId])));
+  const prior = await Promise.all(keys.map(key => broker.store.read("motorLock", key)));
+  if (prior.some(lock => lock && lock.expiresAt > broker.now())) return;
+  const expiresAt = broker.now() + 10;
+  const locks = keys.map(key => row("motorLock", key, expiresAt, {}));
+  const changes = locks.map((after, i) => prior[i] ? { before: prior[i], after } : { after });
+  if (await broker.store.commit({ after: pending }, ...changes)) return locks;
+}
+
+export async function releaseMotors(broker: Broker, locks: Row<"motorLock">[]) {
+  await broker.store.commit(...locks.map(before => ({ before })))
+    .catch(() => console.warn("hosted.shutter.unlock.failed"));
 }
 
 export async function controlShutter(request: Directive, broker: Broker, directory: DeviceDirectory, client: ShutterClient) {
@@ -99,8 +107,8 @@ export async function controlShutter(request: Directive, broker: Broker, directo
       const key = hash(JSON.stringify([link, request.header!.messageId]));
       const digest = hash(JSON.stringify([endpointId, command]));
       const pending = row("movement", key, broker.now() + 300, { command: digest });
-      const lock = await reserve(broker, target, pending);
-      if (!lock) {
+      const locks = await reserveMotors(broker, [target], pending);
+      if (!locks) {
         const previous = await broker.store.read("movement", key);
         if (!previous) return fail("ENDPOINT_BUSY");
         if (previous.data.command !== digest) return fail("INVALID_DIRECTIVE");
@@ -118,7 +126,7 @@ export async function controlShutter(request: Directive, broker: Broker, directo
         await broker.read("link", link);
         await broker.read("access", hash(scope.token!));
         deadline.throwIfAborted();
-        if (lock.expiresAt <= broker.now()) return fail("ENDPOINT_BUSY");
+        if (locks[0]!.expiresAt <= broker.now()) return fail("ENDPOINT_BUSY");
         const unchanged = value === current.value && (current.target === undefined || current.target === value);
         if (!unchanged) await client.set(access, target, value, deadline);
         const time = new Date().toISOString();
@@ -129,7 +137,7 @@ export async function controlShutter(request: Directive, broker: Broker, directo
         // This is the acknowledged set point. StateReport always reads the motor.
         return success(request, "Response", value, time);
       } finally {
-        await broker.store.commit({ before: lock }).catch(() => console.warn("hosted.shutter.unlock.failed"));
+        await releaseMotors(broker, locks);
       }
     });
   } catch (error) {

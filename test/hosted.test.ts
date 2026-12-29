@@ -634,11 +634,12 @@ test("the Alexa app grants independent shutter control only for the latest revie
       assert("endpoints" in event.payload);
       const devices = event.payload.endpoints.filter(e => e.displayCategories.includes("EXTERIOR_BLIND"));
       assert.equal(devices.length, 11);
-      assert.equal(event.payload.endpoints.length, 11 + sceneCount);
+      const controllable = devices.filter(d => d.capabilities.some(c => c.interface === "Alexa.RangeController")).length;
+      assert.equal(event.payload.endpoints.length, 11 + sceneCount + (controllable ? 12 : 0));
       const ids = devices.map(d => d.endpointId);
       original ??= ids;
       assert.deepEqual(ids, original);
-      return devices.filter(d => d.capabilities.some(c => c.interface === "Alexa.RangeController")).length;
+      return controllable;
     };
     assert.equal(await inspect(scenes ? 2 : 0), controls ? 11 : 0);
     app.setRead(async () => [{ ...gateway, id: "replacement" }, ...shutters]);

@@ -8,6 +8,7 @@ import { Broker } from "./broker.js";
 import { HostedConsent } from "./consent.js";
 import { discover, discoveryError, type Directive } from "./discovery.js";
 import { hostedEndpoints } from "./shutters.js";
+import { stopEndpoints, stopPlans } from "./shutter-stops.js";
 import { createShutterClient } from "./shutter-api.js";
 import { controlShutter, shutterError } from "./shutter-control.js";
 import { endpointSeeds } from "./endpoint-identity.js";
@@ -26,7 +27,7 @@ export function hostedService(config: { alexa: AlexaConfig }, broker: Broker, pr
   const consent = new HostedConsent(config.alexa, broker, directory, (u, p) => provider.signIn!(u, p), !!sendScene);
   return {
     http: service(config, broker, provider, consent),
-    activate: (directive: Directive) => activate(directive, broker, directory, sendScene),
+    activate: (directive: Directive) => activate(directive, broker, directory, sendScene, shutters),
     control: async (directive: Directive) => {
       const result = await controlShutter(directive, broker, directory, shutters);
       // Only record known operations and locally generated outcomes. Never log the directive or position.
@@ -43,7 +44,9 @@ export function hostedService(config: { alexa: AlexaConfig }, broker: Broker, pr
       const target = sendScene && sceneTarget(entries);
       const seed = target && seeds.get(target.identity);
       const scenes = target && seed && target.fingerprint === approved ? sceneEndpoints(seed, target, language) : [];
-      const endpoints = hostedEndpoints(seeds, entries, language, scenes.map(scene => scene.friendlyName), approvedSet);
+      const reserved = scenes.map(scene => scene.friendlyName);
+      const endpoints = hostedEndpoints(seeds, entries, language, reserved, approvedSet);
+      const stops = stopEndpoints(stopPlans(seeds, entries, approvedSet), language, endpoints, reserved);
       console.info("hosted.discovery", JSON.stringify({
         gateways: endpoints.filter(endpoint => endpoint.displayCategories.includes("HUB")).length,
         shutters: endpoints.filter(endpoint => endpoint.displayCategories.includes("EXTERIOR_BLIND")).length,
@@ -52,7 +55,7 @@ export function hostedService(config: { alexa: AlexaConfig }, broker: Broker, pr
         homesReusingIds: [...seeds.values()].filter(value => value !== link).length,
         ...(sendScene && { scenes: scenes.length, scenesAvailable: !!target }),
         unknownMotors: entries.filter(entry => entry.kind === "Antrieb").length }));
-      return [...endpoints, ...scenes];
+      return [...endpoints, ...scenes, ...stops];
     }),
   };
 }

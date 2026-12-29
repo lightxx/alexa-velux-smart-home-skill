@@ -90,13 +90,21 @@ export function simulation(digest: string | undefined, now: Clock, store: Store,
         const values = await positions(access, signal);
         return target => {
           const value = values[motor(target)]!;
-          return { value, target: value, busy: false, locked: false };
+          return { value, target: value, busy: false, locked: false, calibrating: false };
         };
       },
       async set(access, target, value, signal) {
         if (!simulated(access)) return real.set(access, target, value, signal);
         if (!percentage(value)) throw new InvalidGrant();
         await positions(access, signal, values => { values[motor(target)] = value; });
+      },
+      async stop(access, targets, signal) {
+        if (!simulated(access)) return real.stop(access, targets, signal);
+        // Certification motors reach their set points instantly. Stop holds
+        // the current position and must never fall through to a real motor.
+        if (!targets.length) throw new InvalidGrant();
+        targets.forEach(motor);
+        await positions(access, signal);
       },
     };
   }

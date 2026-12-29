@@ -51,9 +51,34 @@ list and grant permission again. Renaming a shutter preserves access.
 These are intended phrases for testing. The skill confirms a set point when
 the provider accepts the request. A later state query reads `current_position`
 from the provider. An individual request addresses only the selected motor.
-The skill has no individual voice stop command.
 See the [staging checklist](docs/account-linking-next-steps.md#test-individual-controls)
 before testing on real hardware.
+
+### Stop a shutter or a group
+
+After granting individual shutter control, ask Alexa to discover devices again.
+Existing links with that permission only need rediscovery. Look under **Scenes**.
+The [Alexa blind interface](https://developer.amazon.com/docs/alexaplus/device-apis/alexa-discovery-objects)
+has no stop action, so the skill offers [scene triggers](https://developer.amazon.com/docs/alexaplus/device-apis/alexa-scenecontroller).
+
+| Action | English setup | German setup |
+| --- | --- | --- |
+| Stop one shutter named West | Stop West | Stopp West |
+| Stop all reviewed shutters in one home | Stop shutters | Stopp Rollläden |
+
+Try “Alexa, turn on Stop West” or “Alexa, aktiviere Stopp West”.
+For the exact phrases **stop shutter** and **stop shutters**, create two Alexa
+routines with those voice triggers. Choose the individual stop scene for the
+first and the group stop scene for the second. For a smaller group, select
+only the matching individual stop scenes in a routine. Check the names in
+Alexa after discovery, especially if two motors share a name.
+
+The group appears for 2–99 reviewed shutters in a single home. Both types of
+stop use individual shutter permission, independently of the two VELUX
+scenarios. No command goes to a window, interior blind or gateway-wide stop.
+If a group member is unreachable, locked or calibrating, the pre-check blocks
+the group request. Provider acceptance alone cannot confirm a physical stop.
+Use the local control if you need to stop a motor immediately.
 
 ## Shutter discovery
 

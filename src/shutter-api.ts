@@ -29,6 +29,12 @@ export function createShutterClient(transport: typeof fetch = fetch) {
     if (!record(result) || result.status !== "ok" || result.error || !clean(result.errors) ||
         (result.body !== undefined && (!record(result.body) || result.body.error || !clean(result.body.errors))))
       throw new ShutterUnavailable();
+    if (path === "setstate" && record(result.body) && result.body.home !== undefined) {
+      const home = result.body.home;
+      if (!record(home) || home.error || !clean(home.errors) || (home.modules !== undefined &&
+          (!Array.isArray(home.modules) || home.modules.some(m => !record(m) || m.error || !clean(m.errors)))))
+        throw new ShutterUnavailable();
+    }
     return result.body;
   }
 
@@ -55,7 +61,8 @@ export function createShutterClient(transport: typeof fetch = fetch) {
         // Never change the home mode. The normal shutter API enforces device policy.
         return { value: motor.current_position, target: motor.target_position,
           busy: !!(hub?.busy || hub?.calibrating || hub?.locking || motor.busy || motor.calibrating),
-          locked: motor.locked === true };
+          locked: motor.locked === true,
+          calibrating: !!(hub?.calibrating || hub?.locking || motor.calibrating) };
       };
     },
 
@@ -65,6 +72,16 @@ export function createShutterClient(transport: typeof fetch = fetch) {
       await post("setstate", access, JSON.stringify({
         home: { id: homeId, modules: [{ id: motorId, bridge: bridgeId, target_position: value }] },
       }), signal);
+    },
+
+    async stop(access: string, targets: readonly ShutterTarget[], signal: AbortSignal) {
+      // pyatmo ShutterMixin.async_stop uses -1 for a specific NXO. Never expose
+      // it as an Alexa percentage or use the gateway's stop_movements: all.
+      const homeId = targets[0]?.homeId;
+      if (!homeId || targets.some(t => t.homeId !== homeId || !t.motorId || !t.bridgeId || t.motorId === t.bridgeId)
+          || new Set(targets.map(t => t.motorId)).size !== targets.length) throw new ShutterUnavailable();
+      const modules = targets.map(t => ({ id: t.motorId, bridge: t.bridgeId, target_position: -1 }));
+      await post("setstate", access, JSON.stringify({ home: { id: homeId, modules } }), signal);
     },
   };
 }

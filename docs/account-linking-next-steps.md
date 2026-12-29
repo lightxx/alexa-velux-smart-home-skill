@@ -71,7 +71,10 @@ This exercise did not go through an Echo, the Alexa service or AWS.
    shutter, choose a small change from its current position and confirm
    that only that shutter moves. Wait for travel to finish before checking
    the position again. If a response is uncertain, check the device before
-   repeating a command. The skill has no individual voice stop command.
+   repeating a command. To test a [stop scene](../README.md#stop-a-shutter-or-a-group),
+   activate the individual scene during travel. Check that the motor stops
+   short of the target and that its reported position settles. Only test
+   the group on hardware if every included motor is approved for the test.
 6. **Verify both locales.** For a shutter named West, try “Alexa, set West
    to 40 percent” or “Alexa, stelle West auf 40 Prozent” if that position
    is appropriate. Check open, close, raise and lower separately. Restore

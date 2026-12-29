@@ -174,9 +174,11 @@ def run():
         renewal = dict(grant_type="refresh_token", refresh_token=refresh)
         try:
             endpoints = invoke(access)
-            check(isinstance(endpoints, list) and len(endpoints) == (5 if scenes else 3), "discovery count")
+            stops = ["Stop " + name for name in MOTORS] + ["Stop shutters"] if controls else []
+            expected = MOTORS + (SCENES if scenes else []) + stops
+            check(isinstance(endpoints, list) and len(endpoints) == len(expected), "discovery count")
             ids = {e["friendlyName"]: e["endpointId"] for e in endpoints}
-            check(set(ids) == set(MOTORS + (SCENES if scenes else [])), "unexpected endpoint")
+            check(set(ids) == set(expected), "unexpected endpoint")
             check(all(known.get(k, v) == v for k, v in ids.items()), "identifier change")
             known.update(ids)
             check(sum(any(c["interface"] == "Alexa.RangeController" for c in e["capabilities"])
@@ -194,6 +196,12 @@ def run():
                                  dict(rangeValueDelta=10, rangeValueDeltaDefault=False), message) == 50, "relative retry")
                 check(invoke(access, "SetRangeValue", ids["West"], dict(rangeValue=101)) == "VALUE_OUT_OF_RANGE", "range")
                 check(positions() == [50, 50, 80], "motor isolation")
+                for name in ["Stop West", "Stop shutters"]:
+                    message = str(uuid.uuid4())
+                    stamp = invoke(access, "Activate", ids[name], message=message)
+                    check(stamp.endswith("Z") and "T" in stamp, "stop acknowledgement")
+                    check(invoke(access, "Activate", ids[name], message=message) == stamp, "stop retry")
+                check(positions() == [50, 50, 80], "stop holds stationary virtual motors")
                 if i == 0:
                     for target, delta, expected in [(0, -10, 0), (100, 10, 100), (60, -10, 50)]:
                         check(invoke(access, "SetRangeValue", ids["West"], dict(rangeValue=target)) == target,
@@ -204,6 +212,7 @@ def run():
                     check(invoke(access, "SetRangeValue", "shutter-" + secrets.token_urlsafe(32),
                                  dict(rangeValue=10)) == "NO_SUCH_ENDPOINT", "unknown shutter denied")
             else:
+                check(invoke(access, "Activate", known["Stop shutters"]) == "NO_SUCH_ENDPOINT", "stop denied")
                 check(invoke(access, "ReportState", ids["West"]) == "NO_SUCH_ENDPOINT", "state denied")
                 check(invoke(access, "SetRangeValue", ids["West"], dict(rangeValue=40)) == "NO_SUCH_ENDPOINT", "move denied")
             if scenes:
