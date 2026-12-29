@@ -24,6 +24,7 @@
   "notice": "I understand that this independent test may violate the VELUX terms of use. I allow the skill to retrieve my device list.",
   "disclaimerAck": "I've read and understood the disclaimer below.",
   "disclaimerTitle": "Disclaimer",
+  "disclaimerPassword": "Please use a unique password for your VELUX account. Never use that password for any other service.",
   "disclaimerIntro": "I'm developing this skill in my spare time, and will always offer it free of charge.",
   "disclaimerReview": "There's only one favor I'd like to ask you for: Do not give my skill a bad review because something you'd like to have doesn't work. I can only work with the Velux equipment I have, which is not much.",
   "contactBeforeEmail": "Feel free to reach out to me at",

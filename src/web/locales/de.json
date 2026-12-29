@@ -24,6 +24,7 @@
   "notice": "Ich verstehe, dass dieser unabhängige Test gegen die VELUX-Nutzungsbedingungen verstoßen kann. Ich erlaube dem Skill, meine Geräteliste abzurufen.",
   "disclaimerAck": "Ich habe den unten stehenden Hinweis gelesen und verstanden.",
   "disclaimerTitle": "Persönlicher Hinweis",
+  "disclaimerPassword": "Bitte verwende für dein VELUX-Konto ein eigenes Passwort. Nutze dieses Passwort bei keinem anderen Dienst.",
   "disclaimerIntro": "Ich entwickle diesen Skill in meiner Freizeit und werde ihn immer kostenlos anbieten.",
   "disclaimerReview": "Ich habe nur eine Bitte an dich. Gib meinem Skill bitte keine schlechte Bewertung, wenn etwas, das du dir wünschst, nicht funktioniert. Ich kann nur mit den VELUX-Geräten arbeiten, die ich selbst habe, und das sind nicht viele.",
   "contactBeforeEmail": "Für Funktionswünsche und (eingeschränkten) Support erreichst du mich unter",

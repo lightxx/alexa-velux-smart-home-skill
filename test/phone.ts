@@ -32,7 +32,10 @@ async function checkDisclaimer(page: Page, english: boolean) {
     const top = el.getBoundingClientRect().top;
     return window.scrollY > 0 && top >= 0 && top < window.innerHeight;
   }));
-  assert.match(await section.innerText(), english ? /free of charge/ : /immer kostenlos/);
+  const text = await section.innerText();
+  assert.match(text, english ? /unique password for your VELUX account.*Never use that password for any other service/
+    : /für dein VELUX-Konto ein eigenes Passwort.*Nutze dieses Passwort bei keinem anderen Dienst/);
+  assert.match(text, english ? /free of charge/ : /immer kostenlos/);
   assert.equal(await section.getByRole("link", { name: "t-h@t-h.cc" }).getAttribute("href"), "mailto:t-h@t-h.cc");
   assert.equal(await checkbox.isChecked(), checked);
   await section.locator('a[href="#notice"]').click();
