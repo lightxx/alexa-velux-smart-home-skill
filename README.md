@@ -1,15 +1,16 @@
 # Alexa Smart Home skill for VELUX ACTIVE
 
-This TypeScript skill links VELUX ACTIVE to Alexa. The hosted code supports
-individual roller shutter controls and two native VELUX scenes, **Morgenlicht**
-and **Abendruhe**. Individual control and scenes each require separate permission.
-Leave both boxes unchecked for discovery only.
+This TypeScript skill links VELUX ACTIVE to Alexa. During setup, you can
+allow individual roller shutter control, enable the native VELUX scenes
+**Morgenlicht** and **Abendruhe**, or choose both. Leave both boxes unchecked
+for discovery only. [Stop scenes](#stop-a-shutter-or-a-group) use the
+individual control permission.
 
 **Release status on December 29, 2026.** Amazon lists version 1 as live.
-The [production handoff](docs/production-handoff.md) covers certification
-and verification of the live website setup. [Production](https://velux.t-h.cc/)
-and [staging](https://velux-staging.t-h.cc/) run the same application packages
-with independent account stores. The invitation-only deployment was retired.
+The [production portal](https://velux.t-h.cc/) now links to the live skill.
+At submission, production and [staging](https://velux-staging.t-h.cc/) used
+identical application packages. They keep separate account stores.
+The invitation-only deployment was retired.
 
 For [staging tests](docs/account-linking-next-steps.md), choose **Velux Smart Home Skill**
 under **Your Skills → Dev** in the Alexa app. Both environments use the same skill
@@ -56,8 +57,13 @@ before testing on real hardware.
 
 ### Stop a shutter or a group
 
-After granting individual shutter control, ask Alexa to discover devices again.
-Existing links with that permission only need rediscovery. Look under **Scenes**.
+**Verified in simulation.** [Automated tests](test/shutter-control.test.ts)
+cover individual and group stops while virtual shutters are moving.
+Production availability and physical stops remain unverified.
+
+On a deployment with [stop scenes](src/shutter-stops.ts), grant individual
+shutter control, ask Alexa to discover devices again, then look under **Scenes**.
+Existing links with that permission only need rediscovery.
 The [Alexa blind interface](https://developer.amazon.com/docs/alexaplus/device-apis/alexa-discovery-objects)
 has no stop action, so the skill offers [scene triggers](https://developer.amazon.com/docs/alexaplus/device-apis/alexa-scenecontroller).
 
@@ -73,11 +79,14 @@ first and the group stop scene for the second. For a smaller group, select
 only the matching individual stop scenes in a routine. Check the names in
 Alexa after discovery, especially if two motors share a name.
 
-The group appears for 2–99 reviewed shutters in a single home. Both types of
-stop use individual shutter permission, independently of the two VELUX
-scenarios. No command goes to a window, interior blind or gateway-wide stop.
-If a group member is unreachable, locked or calibrating, the pre-check blocks
-the group request. Provider acceptance alone cannot confirm a physical stop.
+The group appears only if you approved 2–99 shutters and they all belong
+to the same home. If your shutters span multiple homes, Alexa gets only
+individual stop scenes. If any group member is unreachable, locked, or
+calibrating, the skill blocks the entire group request.
+
+The [shutter client](src/shutter-api.ts) sends one request listing the
+selected motors. It never issues a gateway-wide stop or targets windows
+or interior blinds. Provider acceptance alone cannot confirm a physical stop.
 Use the local control if you need to stop a motor immediately.
 
 ## Shutter discovery
@@ -180,6 +189,12 @@ for the provider contract, AWS Secrets Manager configuration, and how the servic
 KMS-encrypted grants in DynamoDB.
 
 ## What has been verified
+
+**Live website on December 29, 2026.** [Production checks](docs/production-handoff.md#after-amazon-publishes)
+confirmed the switch to the live skill. In English and German, the setup page
+loaded, cancellation worked, and the portal redirected to Amazon and rejected
+a repeated callback. **Manage connection** reached Amazon Sign-In. These checks
+stopped before sign-in with a real account.
 
 **Production certification checks on December 18, 2026.** The designated
 [review account](src/simulation.ts) uses virtual shutters and scenes. The review
