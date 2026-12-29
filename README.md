@@ -5,9 +5,9 @@ individual roller shutter controls and two native VELUX scenes, **Morgenlicht**
 and **Abendruhe**. Individual control and scenes each require separate permission.
 Leave both boxes unchecked for discovery only.
 
-**Release status on December 18, 2026.** The production skill was under review
-at Amazon. The [production handoff](docs/production-handoff.md) covers certification
-and the website switch after Amazon publishes the skill. [Production](https://velux.t-h.cc/)
+**Release status on December 29, 2026.** Amazon lists version 1 as live.
+The [production handoff](docs/production-handoff.md) covers certification
+and verification of the live website setup. [Production](https://velux.t-h.cc/)
 and [staging](https://velux-staging.t-h.cc/) run the same application packages
 with independent account stores. The invitation-only deployment was retired.
 
@@ -17,7 +17,7 @@ name. Check that the sign-in page opens on `velux-staging.t-h.cc`.
 
 ## Optional website setup
 
-[Open the development portal](https://velux-staging.t-h.cc/) in English or German.
+[Open the production portal](https://velux.t-h.cc/) in English or German.
 You can read the instructions without signing in. The [website flow](docs/connect-with-alexa.md)
 and Alexa app setup work independently.
 

@@ -1,11 +1,10 @@
-# Production handoff · 18 December 2026
+# Production handoff · 29 December 2026
 
 [Track the production submission](https://developer.amazon.com/alexa/console/ask/certify/amzn1.ask.skill.1d3399fc-5641-44cb-add6-8a50f047bf18/development/de_DE/submission) · [Version history](https://developer.amazon.com/alexa/console/ask/certify/amzn1.ask.skill.1d3399fc-5641-44cb-add6-8a50f047bf18/development/de_DE/version-history)
 
-**On 18 December 2026, Amazon showed the production skill in review.**
-Validation passed with zero errors after export compliance was confirmed.
-The publisher selected automatic publication after certification. Wait for
-Amazon to mark the skill live before switching website linking.
+**Amazon lists version 1 as Live. The production website also uses the live skill.**
+The publisher submitted the skill on December 18 with automatic publication selected.
+On December 29, we confirmed publication and verified the website switch.
 Two entries in the console have the name **Velux Smart Home Skill**. Use
 `amzn1.ask.skill.1d3399fc-5641-44cb-add6-8a50f047bf18` for submission.
 The skill ending in `aace532` is staging.
@@ -44,13 +43,23 @@ The public pages name Thomas Heuberger and t-h@t-h.cc. The existing Amazon vendo
 
 ## After Amazon publishes
 
-[Amazon requires the website's enablement stage to change at publication](https://developer.amazon.com/docs/alexaplus/account-linking/your-app-to-alexa-step6). Run from the repository root with the velux AWS profile and the default ASK profile.
+[Amazon requires the website's enablement stage to change at publication](https://developer.amazon.com/docs/alexaplus/account-linking/your-app-to-alexa-step6).
+For a read-only check, run this from the repository root with the `velux` AWS profile and the default ASK profile.
 
 ```sh
-python3 scripts/activate-production-portal.py --apply
+python3 scripts/activate-production-portal.py
 ```
 
-This checks for a published production skill and verifies its live endpoints. It then changes only the production portal's CloudFormation SkillStage and matching secret stage to live. Website setup may be briefly unavailable during the switch. Rerun if interrupted. Leave the encryption stage and Alexa app endpoints unchanged. Verify [Manage connection](https://velux.t-h.cc/) after the two-minute cache interval. The switch has been simulated, including the unpublished guard and recovery. No activation has run on a published skill.
+If the script reports `Website linking already uses the live production skill.`, no switch is needed.
+Only run `python3 scripts/activate-production-portal.py --apply` if the check confirms publication and calls for the switch.
+This changes the portal's CloudFormation `SkillStage` and matching secret stage to `live`. Website setup may be briefly unavailable.
+The script retries verification reads when AWS still returns the previous settings. If verification times out, check again without `--apply` before making further changes.
+Verify **Manage connection** at [velux.t-h.cc](https://velux.t-h.cc/) after the two-minute cache interval.
+
+On December 29, the initial verification returned an error. A read-only check confirmed that CloudFormation, Lambda and the portal secret all used `live`.
+The Lambda package matched the release ZIP, encryption remained on `production`, and only the stage changed in the secret.
+German and English checks passed for sign-in setup, cancellation, the Amazon redirect and rejection of a repeated callback.
+**Manage connection** reached Amazon Sign-In. These checks stopped before signing into a real account.
 
 ## What was deployed and verified
 

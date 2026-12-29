@@ -64,6 +64,34 @@ def change_stage(params):
     raise SystemExit("Portal update still pending. Recheck the stack and rerun after completion.")
 
 
+def verify_activation(function, original):
+    env = function["Environment"]["Variables"]
+    live_env = {**env, "PORTAL_STAGE": "live"}
+    live_config = {**original, "stage": "live"}
+    # AWS can still return pre-switch values immediately after a successful write.
+    # Retry only reads, and only while each result matches a known configuration.
+    for delay in (0, 1, 2, 4, 8):
+        if delay:
+            time.sleep(delay)
+        updated = aws("lambda", "get-function-configuration", "--function-name", STACK)
+        require(updated["CodeSha256"] == function["CodeSha256"],
+                "Portal Lambda code changed during activation. Check the deployed package.")
+        variables = updated["Environment"]["Variables"]
+        require(variables in (env, live_env), "Portal Lambda environment changed unexpectedly.")
+        current = aws("secretsmanager", "get-secret-value", "--secret-id", env["PORTAL_SECRET_ARN"])
+        config = json.loads(current["SecretString"])
+        require(config in (original, live_config), "Portal secret changed unexpectedly during activation.")
+        pending = []
+        if variables != live_env:
+            pending.append("Lambda PORTAL_STAGE")
+        if config != live_config:
+            pending.append("portal secret stage")
+        if not pending:
+            return
+    raise SystemExit("Still waiting for live settings in " + " and ".join(pending)
+                     + ". Recheck without --apply before retrying.")
+
+
 def main(apply):
     account = aws("sts", "get-caller-identity")["Account"]
     params = stack()
@@ -93,14 +121,9 @@ def main(apply):
     if config["stage"] != "live":
         current = aws("secretsmanager", "get-secret-value", "--secret-id", arn)
         require(current["VersionId"] == secret["VersionId"], "Credentials changed. Rerun to read the new version.")
-        config["stage"] = "live"
         aws("secretsmanager", "put-secret-value", "--secret-id", arn,
-            "--secret-string", "file:///dev/stdin", payload=config)
-    current = aws("secretsmanager", "get-secret-value", "--secret-id", arn)
-    updated = aws("lambda", "get-function-configuration", "--function-name", STACK)
-    require(json.loads(current["SecretString"]) == config and updated["CodeSha256"] == function["CodeSha256"]
-            and updated["Environment"]["Variables"]["PORTAL_STAGE"] == "live",
-            "Recheck the portal stack, function and secret.")
+            "--secret-string", "file:///dev/stdin", payload={**config, "stage": "live"})
+    verify_activation(function, config)
     print("Portal stage and credentials verified live. Allow two minutes for cached sessions to expire.")
 
 
