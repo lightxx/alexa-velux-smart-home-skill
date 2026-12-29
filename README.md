@@ -16,7 +16,15 @@ For [staging tests](docs/account-linking-next-steps.md), choose **Velux Smart Ho
 under **Your Skills → Dev** in the Alexa app. Both environments use the same skill
 name. Check that the sign-in page opens on `velux-staging.t-h.cc`.
 
-## Optional website setup
+## Linking your account
+
+To create a link from the Alexa app or the website, enter your VELUX
+credentials on [the skill’s own sign-in page](src/web/sign-in.html). Use a
+password unique to your VELUX account. Read the disclaimer and check the box
+to allow the skill to retrieve your device list. You choose control permissions
+separately after signing in.
+
+### Optional website setup
 
 [Open the production portal](https://velux.t-h.cc/) in English or German.
 You can read the instructions without signing in. The [website flow](docs/connect-with-alexa.md)
@@ -159,9 +167,9 @@ CSS in each Lambda bundle, so the browser needs no scripts or extra asset reques
 
 ## How first-time account linking works
 
-The [standard Lambda](src/lambda.ts) implements first-time sign-in on **the skill's own setup
-page**. On December 18, 2026, the tester confirmed successful first-time linking
-in the Alexa app on staging. Discovery and renewal are separate checks.
+The [standard Lambda](src/lambda.ts) handles the following steps when you start
+in the Alexa app. On December 18, 2026, the tester confirmed first-time
+linking on staging. Discovery and renewal are separate checks.
 
 1. **Consent.** Alexa opens the localized setup page at `GET /oauth/authorize`. The user allows
    the device lookup and submits their VELUX email and password with **Sign in** or **Anmelden**.
